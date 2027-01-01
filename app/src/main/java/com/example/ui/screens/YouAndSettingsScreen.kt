@@ -565,6 +565,101 @@ private fun GoogleAccountSection(
       }
     }
 
+    is AuthUiState.ReauthorizationRequired -> {
+      val preserved = authState.account
+      if (preserved != null) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("auth_reauth_account"),
+        ) {
+          if (preserved.avatarUrl.isNotBlank()) {
+            AsyncImage(
+              model = preserved.avatarUrl,
+              contentDescription = stringResource(R.string.cd_account_avatar),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape),
+            )
+          } else {
+            Icon(
+              imageVector = Icons.Outlined.AccountCircle,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(36.dp),
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = preserved.displayName.ifBlank { stringResource(R.string.label_auth_connected) },
+              style = MaterialTheme.typography.titleSmall,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (preserved.email.isNotBlank()) {
+              Text(
+                text = preserved.email,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("auth_reauth_notice"),
+      ) {
+        Row(
+          modifier = Modifier.padding(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.Top,
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.Info,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = stringResource(R.string.label_auth_reauth_title),
+              style = MaterialTheme.typography.titleSmall,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = authState.reason.ifBlank { stringResource(R.string.label_auth_reauth_default_reason) },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+      Button(
+        onClick = onStartSignIn,
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .testTag("reauthorize_google_button"),
+      ) {
+        Text(stringResource(R.string.action_reauthorize_google))
+      }
+      OutlinedButton(
+        onClick = onSignOut,
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .testTag("sign_out_button"),
+      ) {
+        Text(stringResource(R.string.action_sign_out))
+      }
+    }
+
     is AuthUiState.CodeExpired -> {
       Text(
         text = stringResource(R.string.label_auth_expired),

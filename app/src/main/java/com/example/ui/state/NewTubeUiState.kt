@@ -41,6 +41,7 @@ sealed interface FeedState {
     val message: String,
     val kind: FeedErrorKind = FeedErrorKind.UNKNOWN,
     val httpStatusCode: Int = 0,
+    val requiresReauth: Boolean = false,
   ) : FeedState
 }
 
@@ -58,6 +59,10 @@ sealed interface AuthUiState {
     val isWaiting: Boolean = true,
   ) : AuthUiState
   data class Authorized(val account: AccountInfo) : AuthUiState
+  data class ReauthorizationRequired(
+    val account: AccountInfo?,
+    val reason: String,
+  ) : AuthUiState
   data object CodeExpired : AuthUiState
   data class AccessDenied(val message: String) : AuthUiState
   data class Failed(val message: String) : AuthUiState
@@ -120,6 +125,8 @@ data class NewTubeUiState(
   val settings: PlayerSettings = PlayerSettings(),
   val account: AccountInfo? = null,
   val authState: AuthUiState = AuthUiState.SignedOut,
+  val homeNeedsReauth: Boolean = false,
+  val homeReauthReason: String? = null,
   val pairedTvDevice: PairedTvDevice? = null,
   val tvPairingMessage: String? = null,
   val isTvPairingLoading: Boolean = false,

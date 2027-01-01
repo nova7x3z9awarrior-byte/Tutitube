@@ -43,6 +43,8 @@ public final class YouTubeContentService implements ContentService {
     private final AnonymousHome mAnonymousHome = new AnonymousHome();
     private volatile String mVisitorData = "";
     private volatile AuthTokenProvider mAuthTokenProvider;
+    private volatile AuthFailureListener mAuthFailureListener;
+    private volatile TokenRefreshHandler mTokenRefreshHandler;
     private volatile VisitorDataStore mVisitorDataStore;
     private volatile int mLastAuthSignature = 0;
 
@@ -53,6 +55,16 @@ public final class YouTubeContentService implements ContentService {
     @Override
     public void setAuthTokenProvider(AuthTokenProvider provider) {
         mAuthTokenProvider = provider;
+    }
+
+    @Override
+    public void setAuthFailureListener(AuthFailureListener listener) {
+        mAuthFailureListener = listener;
+    }
+
+    @Override
+    public void setTokenRefreshHandler(TokenRefreshHandler handler) {
+        mTokenRefreshHandler = handler;
     }
 
     public String getVisitorData() {
@@ -87,23 +99,28 @@ public final class YouTubeContentService implements ContentService {
             mLastAuthSignature = authSig;
             mAnonymousHome.watchAccountChanges(authSig);
             if (!authenticated) {
-                mVisitorData = "";
-                VisitorDataStore store = mVisitorDataStore;
-                if (store != null) {
-                    store.clear();
-                }
+                clearVisitorData();
             }
         }
         if (!authenticated) {
-            ensureVisitorData();
+            return getAnonymousHomeFeed(hideShorts);
         }
-        MediaGroup home = fetchBrowse("Home", InnerTubeConfig.BROWSE_ID_HOME, null, hideShorts);
+        return getAuthenticatedHomeFeed(token, hideShorts);
+    }
+
+    /**
+     * Strictly anonymous Home-feed path: never reads OAuth tokens and never sends Authorization headers.
+     */
+    @Override
+    public MediaGroup getAnonymousHomeFeed(boolean hideShorts) throws IOException {
+        ensureVisitorData();
+        MediaGroup home = fetchBrowseAnonymous("Home", InnerTubeConfig.BROWSE_ID_HOME, null, hideShorts);
         // Mirror MediaServiceCore's AnonymousHome: when anonymous FEwhat_to_watch returns an empty shell,
         // fetch Music, Gaming, News, and Sports hub feeds in parallel and interleave unique items.
-        if (!authenticated && home.getItems().isEmpty()) {
+        if (home.getItems().isEmpty()) {
             Log.i(TAG, "Anonymous FEwhat_to_watch returned 0 items; resolving AnonymousHome topic hubs");
             MediaGroup topics = mAnonymousHome.resolve(
-                    (topicTitle, browseId, shortsHidden) -> fetchBrowse(topicTitle, browseId, null, shortsHidden),
+                    (topicTitle, browseId, shortsHidden) -> fetchBrowseAnonymous(topicTitle, browseId, null, shortsHidden),
                     hideShorts,
                     true
             );
@@ -114,24 +131,98 @@ public final class YouTubeContentService implements ContentService {
         return home;
     }
 
+    private MediaGroup getAuthenticatedHomeFeed(String token, boolean hideShorts) throws IOException {
+        try {
+            return fetchBrowseWithToken("Home", InnerTubeConfig.BROWSE_ID_HOME, null, hideShorts, token, true);
+        } catch (FeedException ex) {
+            if (ex.isInsufficientScope()) {
+                Log.w(TAG, "Authenticated Home returned 403 insufficient scopes; notifying listener and falling back to anonymous Home");
+                notifyInsufficientScopes(InnerTubeConfig.BROWSE_ID_HOME, ex.getMessage());
+                clearVisitorData();
+                return getAnonymousHomeFeed(hideShorts);
+            }
+            if (ex.getHttpStatusCode() == 401) {
+                String refreshed = tryRefreshToken();
+                if (!Helpers.isNullOrBlank(refreshed)) {
+                    try {
+                        return fetchBrowseWithToken("Home", InnerTubeConfig.BROWSE_ID_HOME, null, hideShorts, refreshed, true);
+                    } catch (FeedException retryEx) {
+                        if (retryEx.isInsufficientScope()) {
+                            notifyInsufficientScopes(InnerTubeConfig.BROWSE_ID_HOME, retryEx.getMessage());
+                            clearVisitorData();
+                            return getAnonymousHomeFeed(hideShorts);
+                        }
+                        if (retryEx.getHttpStatusCode() == 401) {
+                            notifyUnauthorized(InnerTubeConfig.BROWSE_ID_HOME, retryEx.getMessage());
+                            clearVisitorData();
+                            return getAnonymousHomeFeed(hideShorts);
+                        }
+                        throw retryEx;
+                    }
+                }
+                notifyUnauthorized(InnerTubeConfig.BROWSE_ID_HOME, ex.getMessage());
+                clearVisitorData();
+                return getAnonymousHomeFeed(hideShorts);
+            }
+            throw ex;
+        }
+    }
+
     @Override
     public MediaGroup getSubscriptionsFeed(boolean hideShorts) throws IOException {
-        return fetchBrowse("Subscriptions", InnerTubeConfig.BROWSE_ID_SUBSCRIPTIONS, null, hideShorts);
+        return fetchAuthenticatedEndpoint("Subscriptions", InnerTubeConfig.BROWSE_ID_SUBSCRIPTIONS, hideShorts);
     }
 
     @Override
     public MediaGroup getHistoryFeed() throws IOException {
-        return fetchBrowse("History", InnerTubeConfig.BROWSE_ID_HISTORY, null, false);
+        return fetchAuthenticatedEndpoint("History", InnerTubeConfig.BROWSE_ID_HISTORY, false);
     }
 
     @Override
     public MediaGroup getWatchLaterFeed(boolean hideShorts) throws IOException {
-        return fetchBrowse("Watch Later", InnerTubeConfig.BROWSE_ID_WATCH_LATER, null, hideShorts);
+        return fetchAuthenticatedEndpoint("Watch Later", InnerTubeConfig.BROWSE_ID_WATCH_LATER, hideShorts);
     }
 
     @Override
     public MediaGroup getPlaylistsFeed(boolean hideShorts) throws IOException {
-        return fetchBrowse("Playlists", InnerTubeConfig.BROWSE_ID_PLAYLISTS, null, hideShorts);
+        return fetchAuthenticatedEndpoint("Playlists", InnerTubeConfig.BROWSE_ID_PLAYLISTS, hideShorts);
+    }
+
+    private MediaGroup fetchAuthenticatedEndpoint(String title, String browseId, boolean hideShorts) throws IOException {
+        String token = currentAccessToken();
+        if (Helpers.isNullOrBlank(token)) {
+            throw new FeedException(
+                    FeedErrorKind.AUTH,
+                    403,
+                    "Reauthorization required: YouTube access scope was not granted.",
+                    "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+            );
+        }
+        try {
+            return fetchBrowseWithToken(title, browseId, null, hideShorts, token, true);
+        } catch (FeedException ex) {
+            if (ex.isInsufficientScope()) {
+                notifyInsufficientScopes(browseId, ex.getMessage());
+                throw ex;
+            }
+            if (ex.getHttpStatusCode() == 401) {
+                String refreshed = tryRefreshToken();
+                if (!Helpers.isNullOrBlank(refreshed)) {
+                    try {
+                        return fetchBrowseWithToken(title, browseId, null, hideShorts, refreshed, true);
+                    } catch (FeedException retryEx) {
+                        if (retryEx.isInsufficientScope()) {
+                            notifyInsufficientScopes(browseId, retryEx.getMessage());
+                        } else if (retryEx.getHttpStatusCode() == 401) {
+                            notifyUnauthorized(browseId, retryEx.getMessage());
+                        }
+                        throw retryEx;
+                    }
+                }
+                notifyUnauthorized(browseId, ex.getMessage());
+            }
+            throw ex;
+        }
     }
 
     @Override
@@ -145,7 +236,9 @@ public final class YouTubeContentService implements ContentService {
             ServiceHttpClient.Response response = executePostWithRetry(
                     InnerTubeConfig.SEARCH_URL,
                     requestJson,
-                    "search"
+                    "search",
+                    null,
+                    false
             );
             captureVisitorData(response);
             requireInnerTubeSuccess(response, "search");
@@ -168,7 +261,50 @@ public final class YouTubeContentService implements ContentService {
         if (Helpers.isNullOrBlank(nextPageKey)) {
             return new MediaGroup(title != null ? title : "", new ArrayList<>(), null);
         }
-        return fetchBrowse(title != null ? title : "", null, nextPageKey, hideShorts);
+        String token = currentAccessToken();
+        boolean authenticated = !Helpers.isNullOrBlank(token);
+        if (!authenticated) {
+            return fetchBrowseAnonymous(title != null ? title : "", null, nextPageKey, hideShorts);
+        }
+        try {
+            return fetchBrowseWithToken(title != null ? title : "", null, nextPageKey, hideShorts, token, true);
+        } catch (FeedException ex) {
+            if (ex.isInsufficientScope()) {
+                notifyInsufficientScopes("continuation", ex.getMessage());
+            }
+            throw ex;
+        }
+    }
+
+    private void clearVisitorData() {
+        mVisitorData = "";
+        VisitorDataStore store = mVisitorDataStore;
+        if (store != null) {
+            store.clear();
+        }
+    }
+
+    private void notifyInsufficientScopes(String endpoint, String reason) {
+        AuthFailureListener listener = mAuthFailureListener;
+        if (listener != null) {
+            listener.onInsufficientScopes(endpoint, reason);
+        }
+    }
+
+    private void notifyUnauthorized(String endpoint, String reason) {
+        AuthFailureListener listener = mAuthFailureListener;
+        if (listener != null) {
+            listener.onUnauthorized(endpoint, reason);
+        }
+    }
+
+    private String tryRefreshToken() {
+        TokenRefreshHandler handler = mTokenRefreshHandler;
+        if (handler == null) {
+            return null;
+        }
+        String token = handler.refreshAccessToken();
+        return Helpers.isNullOrBlank(token) ? null : token;
     }
 
     private void ensureVisitorData() {
@@ -228,32 +364,56 @@ public final class YouTubeContentService implements ContentService {
         }
     }
 
-    private MediaGroup fetchBrowse(String title, String browseId, String continuation, boolean hideShorts) throws IOException {
+    private MediaGroup fetchBrowseAnonymous(
+            String title,
+            String browseId,
+            String continuation,
+            boolean hideShorts
+    ) throws IOException {
+        return fetchBrowseWithToken(title, browseId, continuation, hideShorts, null, false);
+    }
+
+    private MediaGroup fetchBrowseWithToken(
+            String title,
+            String browseId,
+            String continuation,
+            boolean hideShorts,
+            String bearerToken,
+            boolean useTvClient
+    ) throws IOException {
         try {
-            String requestJson = InnerTubeConfig.buildBrowseRequest(browseId, continuation, mVisitorData).toString();
+            String requestJson = InnerTubeConfig.buildBrowseRequest(browseId, continuation, mVisitorData, useTvClient).toString();
             String label = browseId != null ? browseId : "continuation";
             ServiceHttpClient.Response response = executePostWithRetry(
                     InnerTubeConfig.BROWSE_URL,
                     requestJson,
-                    label
+                    label,
+                    bearerToken,
+                    useTvClient
             );
             captureVisitorData(response);
             requireInnerTubeSuccess(response, label);
             MediaGroup group = parseMediaGroup(title, response.body, hideShorts);
             Log.i(TAG, "browse=" + label
+                    + " client=" + (useTvClient ? InnerTubeConfig.CLIENT_NAME_TVHTML5 : InnerTubeConfig.CLIENT_NAME_WEB)
                     + " http=" + response.code
                     + " items=" + group.getItems().size()
                     + " hasNext=" + group.hasNextPage()
-                    + " auth=" + (!Helpers.isNullOrBlank(currentAccessToken())));
+                    + " auth=" + (!Helpers.isNullOrBlank(bearerToken)));
             return group;
         } catch (JSONException ex) {
             throw new FeedException(FeedErrorKind.PARSE, 0, "Failed to build browse request", ex);
         }
     }
 
-    private ServiceHttpClient.Response executePostWithRetry(String url, String body, String label) throws IOException {
-        String token = currentAccessToken();
-        Map<String, String> headers = InnerTubeConfig.buildHeaders(mVisitorData, token);
+    private ServiceHttpClient.Response executePostWithRetry(
+            String url,
+            String body,
+            String label,
+            String bearerToken,
+            boolean useTvClient
+    ) throws IOException {
+        Map<String, String> headers = InnerTubeConfig.buildHeaders(mVisitorData, bearerToken, useTvClient);
         IOException lastError = null;
         for (int attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
             try {
@@ -292,11 +452,12 @@ public final class YouTubeContentService implements ContentService {
                     ? FeedErrorKind.AUTH
                     : FeedErrorKind.HTTP;
             String detail = extractApiErrorMessage(response.body);
+            String reason = extractApiErrorReason(response.body);
             String msg = detail.isEmpty()
                     ? "YouTube returned HTTP " + response.code + " (" + label + ")"
                     : "YouTube HTTP " + response.code + ": " + detail;
-            Log.w(TAG, msg);
-            throw new FeedException(kind, response.code, msg);
+            Log.w(TAG, msg + (reason.isEmpty() ? "" : " [reason=" + reason + "]"));
+            throw new FeedException(kind, response.code, msg, reason);
         }
     }
 
@@ -314,6 +475,46 @@ public final class YouTubeContentService implements ContentService {
             return "";
         }
         return "";
+    }
+
+    public static String extractApiErrorReason(String body) {
+        if (Helpers.isNullOrBlank(body)) {
+            return "";
+        }
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONObject err = root.optJSONObject("error");
+            if (err == null) {
+                return "";
+            }
+            JSONArray details = err.optJSONArray("details");
+            if (details != null) {
+                for (int i = 0; i < details.length(); i++) {
+                    JSONObject item = details.optJSONObject(i);
+                    if (item != null) {
+                        String reason = item.optString("reason", "");
+                        if (!reason.isEmpty()) {
+                            return reason;
+                        }
+                    }
+                }
+            }
+            JSONArray errors = err.optJSONArray("errors");
+            if (errors != null) {
+                for (int i = 0; i < errors.length(); i++) {
+                    JSONObject item = errors.optJSONObject(i);
+                    if (item != null) {
+                        String reason = item.optString("reason", "");
+                        if (!reason.isEmpty()) {
+                            return reason;
+                        }
+                    }
+                }
+            }
+            return err.optString("status", "");
+        } catch (JSONException ignored) {
+            return "";
+        }
     }
 
     private String currentAccessToken() {
@@ -337,8 +538,9 @@ public final class YouTubeContentService implements ContentService {
             if (apiError != null) {
                 int code = apiError.optInt("code", 0);
                 String msg = apiError.optString("message", "YouTube API error");
+                String reason = extractApiErrorReason(json);
                 FeedErrorKind kind = (code == 401 || code == 403) ? FeedErrorKind.AUTH : FeedErrorKind.HTTP;
-                throw new FeedException(kind, code, msg);
+                throw new FeedException(kind, code, msg, reason);
             }
             String nextPageKey = collectVideoRenderers(root, items, seenIds, hideShorts);
             return new MediaGroup(title, items, nextPageKey);

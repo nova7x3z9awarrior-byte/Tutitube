@@ -354,6 +354,16 @@ private fun MainContent(
       onRetry = viewModel::refreshHomeFeed,
       onVideoClick = viewModel::openVideo,
       onLoadMore = viewModel::loadMoreHomeFeed,
+      onReauthorize = {
+        viewModel.selectTab(NewTubeTab.YOU)
+        viewModel.startReauthorization()
+      },
+      onBrowseAnonymous = viewModel::loadAnonymousHomeFeed,
+      reauthBannerMessage = if (state.homeNeedsReauth) {
+        stringResource(R.string.label_home_reauth_banner)
+      } else {
+        null
+      },
     )
 
     NewTubeTab.SUBSCRIPTIONS -> {
@@ -393,6 +403,10 @@ private fun MainContent(
             )
           }
 
+          val onReauthFromLibrary: () -> Unit = {
+            viewModel.selectTab(NewTubeTab.YOU)
+            viewModel.startReauthorization()
+          }
           when (state.accountLibraryFilter) {
             AccountLibraryFilter.SUBSCRIPTIONS -> VideoFeedList(
               feedState = state.subsFeed,
@@ -402,6 +416,7 @@ private fun MainContent(
               onRetry = viewModel::refreshSubscriptionsFeed,
               onVideoClick = viewModel::openVideo,
               onLoadMore = viewModel::loadMoreSubscriptionsFeed,
+              onReauthorize = onReauthFromLibrary,
               modifier = Modifier.weight(1f),
             )
             AccountLibraryFilter.WATCH_LATER -> VideoFeedList(
@@ -411,6 +426,7 @@ private fun MainContent(
               emptyDesc = stringResource(R.string.watch_later_empty_desc),
               onRetry = viewModel::refreshWatchLaterFeed,
               onVideoClick = viewModel::openVideo,
+              onReauthorize = onReauthFromLibrary,
               modifier = Modifier.weight(1f),
             )
             AccountLibraryFilter.PLAYLISTS -> VideoFeedList(
@@ -420,6 +436,7 @@ private fun MainContent(
               emptyDesc = stringResource(R.string.playlists_empty_desc),
               onRetry = viewModel::refreshPlaylistsFeed,
               onVideoClick = viewModel::openVideo,
+              onReauthorize = onReauthFromLibrary,
               modifier = Modifier.weight(1f),
             )
           }

@@ -168,4 +168,13 @@
     <string name="label_quality_720p">720p</string>
     <string name="label_quality_1080p">1080p</string>
     <string name="label_audio_only_active">Playing audio-only stream</string>
+
+    <!-- OAuth scope validation & reauthorization -->
+    <string name="action_reauthorize_google">Reauthorize Google Account</string>
+    <string name="action_browse_without_signin">Browse Without Sign-In</string>
+    <string name="label_auth_reauth_title">YouTube permissions need reauthorization</string>
+    <string name="label_auth_reauth_default_reason">Your Google session does not have the required YouTube access permissions. Reauthorize and approve YouTube access to load personalized feeds and subscriptions.</string>
+    <string name="label_home_reauth_banner">Showing public Home feed. Reauthorize your Google account to restore your personalized Home and Subscriptions.</string>
+    <string name="label_auth_insufficient_scope_issued">Google did not grant YouTube access permissions. Tap Reauthorize and check the YouTube access permission on Google\'s consent screen.</string>
+    <string name="label_auth_session_expired_reason">Your Google session expired and could not be refreshed. Please reauthorize to continue using account feeds.</string>
 </resources>

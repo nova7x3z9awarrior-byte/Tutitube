@@ -8,6 +8,7 @@ import com.example.auth.AndroidAuthSessionStore
 import com.example.auth.AuthSessionStore
 import com.github.angads25.filepicker.controller.StoragePathHelper
 import com.liskovsoft.appupdatechecker2.AppUpdateChecker
+import com.liskovsoft.mediaserviceinterfaces.ContentService
 import com.liskovsoft.mediaserviceinterfaces.data.AccountInfo
 import com.liskovsoft.mediaserviceinterfaces.data.AuthPollResult
 import com.liskovsoft.mediaserviceinterfaces.data.AuthSession
@@ -71,13 +72,50 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
   val uiState: StateFlow<NewTubeUiState> = _uiState.asStateFlow()
 
   init {
-    (mediaService.contentService as? YouTubeContentService)?.setVisitorDataStore(
-      object : YouTubeContentService.VisitorDataStore {
-        override fun load(): String = prefs.getString(KEY_VISITOR_DATA, "")
-        override fun save(visitorData: String) = prefs.putString(KEY_VISITOR_DATA, visitorData)
-        override fun clear() = prefs.putString(KEY_VISITOR_DATA, "")
-      },
-    )
+    (mediaService.contentService as? YouTubeContentService)?.apply {
+      setVisitorDataStore(
+        object : YouTubeContentService.VisitorDataStore {
+          override fun load(): String = prefs.getString(KEY_VISITOR_DATA, "")
+          override fun save(visitorData: String) = prefs.putString(KEY_VISITOR_DATA, visitorData)
+          override fun clear() = prefs.putString(KEY_VISITOR_DATA, "")
+        },
+      )
+      setAuthFailureListener(
+        object : ContentService.AuthFailureListener {
+          override fun onInsufficientScopes(endpoint: String, reason: String) {
+            handleReauthRequired(
+              rejectedScope = mediaService.signInService.grantedScope,
+              reason = reason.ifBlank {
+                "Google session does not have the required YouTube access permissions. Please reauthorize."
+              },
+            )
+          }
+
+          override fun onUnauthorized(endpoint: String, reason: String) {
+            handleReauthRequired(
+              rejectedScope = mediaService.signInService.grantedScope,
+              reason = "Your Google session expired and could not be refreshed. Please reauthorize.",
+            )
+          }
+        },
+      )
+      setTokenRefreshHandler {
+        val current = mediaService.signInService.currentSession ?: return@setTokenRefreshHandler null
+        if (current.isReauthRequired || current.isScopeExplicitlyInsufficient) {
+          return@setTokenRefreshHandler null
+        }
+        val refreshed = tryRefreshSession(current) ?: return@setTokenRefreshHandler null
+        if (refreshed.isReauthRequired || refreshed.isScopeExplicitlyInsufficient) {
+          handleReauthRequired(
+            rejectedScope = refreshed.grantedScope,
+            reason = "Refreshed token is missing required YouTube permissions. Please reauthorize.",
+          )
+          return@setTokenRefreshHandler null
+        }
+        mediaService.signInService.setSession(refreshed)
+        refreshed.accessToken.takeIf { it.isNotBlank() }
+      }
+    }
     playbackManager.connect()
     applyPlaybackSettings(_uiState.value.settings)
 
@@ -95,25 +133,100 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     restoreSavedSessionAndLoadHome()
   }
 
+  private fun handleReauthRequired(rejectedScope: String, reason: String) {
+    val existing = mediaService.signInService.currentSession
+    val preservedAccount = existing?.accountInfo ?: _uiState.value.account
+    val reauthSession = existing?.asReauthRequired(rejectedScope)
+      ?: preservedAccount?.let { AuthSession("", "", 0L, it, rejectedScope, true) }
+    if (reauthSession != null) {
+      mediaService.signInService.setSession(reauthSession)
+      runCatching { sessionStore.save(reauthSession) }
+    } else {
+      mediaService.signInService.signOut()
+      runCatching { sessionStore.clear() }
+    }
+    _uiState.update {
+      it.copy(
+        account = preservedAccount,
+        authState = AuthUiState.ReauthorizationRequired(preservedAccount, reason),
+        homeNeedsReauth = true,
+        homeReauthReason = reason,
+      )
+    }
+  }
+
   private fun restoreSavedSessionAndLoadHome() {
     viewModelScope.launch(Dispatchers.IO) {
       val saved = runCatching { sessionStore.load() }.getOrNull()
       if (saved != null) {
-        val restored = ensureFreshSession(saved)
-        if (restored != null) {
-          mediaService.signInService.setSession(restored)
-          val account = restored.accountInfo ?: AccountInfo("", "Google Account", "", "")
+        if (saved.isReauthRequired || saved.isScopeExplicitlyInsufficient) {
+          val reason = "Your Google session needs YouTube access permissions. Tap Reauthorize and approve YouTube access."
+          val marked = saved.asReauthRequired(saved.grantedScope)
+          mediaService.signInService.setSession(marked)
+          runCatching { sessionStore.save(marked) }
           _uiState.update {
             it.copy(
-              account = account,
-              authState = AuthUiState.Authorized(account),
+              account = marked.accountInfo,
+              authState = AuthUiState.ReauthorizationRequired(marked.accountInfo, reason),
+              homeNeedsReauth = true,
+              homeReauthReason = reason,
             )
           }
-          Log.i(TAG, "Restored persisted Google session")
+          Log.w(TAG, "Persisted Google session requires reauthorization (insufficient YouTube scope)")
         } else {
-          sessionStore.clear()
-          mediaService.signInService.signOut()
-          _uiState.update { it.copy(account = null, authState = AuthUiState.SignedOut) }
+          val restored = ensureFreshSession(saved)
+          if (restored != null && !restored.isReauthRequired && !restored.isScopeExplicitlyInsufficient) {
+            mediaService.signInService.setSession(restored)
+            val account = restored.accountInfo ?: AccountInfo("", "Google Account", "", "")
+            _uiState.update {
+              it.copy(
+                account = account,
+                authState = AuthUiState.Authorized(account),
+                homeNeedsReauth = false,
+                homeReauthReason = null,
+              )
+            }
+            Log.i(TAG, "Restored persisted Google session (hasYouTubeScope=${AuthSession.hasYouTubeScope(restored.grantedScope)})")
+          } else if (restored != null && (restored.isReauthRequired || restored.isScopeExplicitlyInsufficient)) {
+            val reason = "Refreshed token is missing required YouTube permissions. Please reauthorize."
+            mediaService.signInService.setSession(restored)
+            runCatching { sessionStore.save(restored) }
+            _uiState.update {
+              it.copy(
+                account = restored.accountInfo,
+                authState = AuthUiState.ReauthorizationRequired(restored.accountInfo, reason),
+                homeNeedsReauth = true,
+                homeReauthReason = reason,
+              )
+            }
+          } else {
+            val preservedAccount = saved.accountInfo
+            if (preservedAccount != null) {
+              val expired = saved.asReauthRequired(saved.grantedScope)
+              mediaService.signInService.setSession(expired)
+              runCatching { sessionStore.save(expired) }
+              val reason = "Your Google session expired and could not be refreshed. Please reauthorize."
+              _uiState.update {
+                it.copy(
+                  account = preservedAccount,
+                  authState = AuthUiState.ReauthorizationRequired(preservedAccount, reason),
+                  homeNeedsReauth = true,
+                  homeReauthReason = reason,
+                )
+              }
+            } else {
+              sessionStore.clear()
+              mediaService.signInService.signOut()
+              _uiState.update {
+                it.copy(
+                  account = null,
+                  authState = AuthUiState.SignedOut,
+                  homeNeedsReauth = false,
+                  homeReauthReason = null,
+                )
+              }
+            }
+          }
         }
       }
       refreshHomeFeed(allowConcurrentCancel = false)
@@ -125,21 +238,29 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     if (!session.isExpired(now, TOKEN_REFRESH_SKEW_MS)) {
       return session
     }
+    return tryRefreshSession(session)
+  }
+
+  private fun tryRefreshSession(session: AuthSession): AuthSession? {
     if (session.refreshToken.isBlank()) {
       return null
     }
+    val now = System.currentTimeMillis()
     return runCatching {
       val config = mediaService.constantsService.resolveOAuthConfig(oauthClientId, oauthClientSecret)
       val refreshed = mediaService.signInService.refreshAccessToken(
         config.clientId,
         config.clientSecret,
         session.refreshToken,
+        session.grantedScope,
       )
       val expiresAt = now + refreshed.expiresInSeconds * 1_000L
-      val account = session.accountInfo ?: runCatching {
-        mediaService.signInService.fetchAccountInfo(refreshed.accessToken)
-      }.getOrNull()
-      val updated = AuthSession(refreshed.accessToken, refreshed.refreshToken, expiresAt, account)
+      val updated = session.withRefreshedToken(
+        refreshed.accessToken,
+        refreshed.refreshToken,
+        expiresAt,
+        refreshed.scope,
+      )
       sessionStore.save(updated)
       updated
     }.getOrNull()
@@ -218,12 +339,35 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     homeMoreJob?.cancel()
     _uiState.update { it.copy(homeFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
+    val forceAnonymous = _uiState.value.homeNeedsReauth || mediaService.signInService.isReauthRequired
     homeJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.getHomeFeed(hideShorts) }
+      val result = runCatching {
+        if (forceAnonymous) {
+          mediaService.contentService.getAnonymousHomeFeed(hideShorts)
+        } else {
+          mediaService.contentService.getHomeFeed(hideShorts)
+        }
+      }
       _uiState.update { state ->
         result.fold(
           onSuccess = { group -> state.copy(homeFeed = group.toSuccessState()) },
           onFailure = { err -> state.copy(homeFeed = err.toErrorState("Unable to load Home feed")) },
+        )
+      }
+    }
+  }
+
+  fun loadAnonymousHomeFeed() {
+    homeJob?.cancel()
+    homeMoreJob?.cancel()
+    _uiState.update { it.copy(homeFeed = FeedState.Loading) }
+    val hideShorts = _uiState.value.settings.hideShorts
+    homeJob = viewModelScope.launch(Dispatchers.IO) {
+      val result = runCatching { mediaService.contentService.getAnonymousHomeFeed(hideShorts) }
+      _uiState.update { state ->
+        result.fold(
+          onSuccess = { group -> state.copy(homeFeed = group.toSuccessState()) },
+          onFailure = { err -> state.copy(homeFeed = err.toErrorState("Unable to load public Home feed")) },
         )
       }
     }
@@ -263,6 +407,12 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshSubscriptionsFeed() {
     if (_uiState.value.account == null) return
+    if (isAccountReauthBlocked()) {
+      _uiState.update {
+        it.copy(subsFeed = reauthRequiredFeedError("Subscriptions"))
+      }
+      return
+    }
     subsJob?.cancel()
     subsMoreJob?.cancel()
     _uiState.update { it.copy(subsFeed = FeedState.Loading) }
@@ -311,6 +461,10 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshWatchLaterFeed() {
     if (_uiState.value.account == null) return
+    if (isAccountReauthBlocked()) {
+      _uiState.update { it.copy(watchLaterFeed = reauthRequiredFeedError("Watch Later")) }
+      return
+    }
     watchLaterJob?.cancel()
     _uiState.update { it.copy(watchLaterFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
@@ -327,6 +481,10 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshPlaylistsFeed() {
     if (_uiState.value.account == null) return
+    if (isAccountReauthBlocked()) {
+      _uiState.update { it.copy(playlistsFeed = reauthRequiredFeedError("Playlists")) }
+      return
+    }
     playlistsJob?.cancel()
     _uiState.update { it.copy(playlistsFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
@@ -339,6 +497,23 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
         )
       }
     }
+  }
+
+  private fun isAccountReauthBlocked(): Boolean {
+    return mediaService.signInService.isReauthRequired
+      || _uiState.value.authState is AuthUiState.ReauthorizationRequired
+      || mediaService.signInService.accessToken.isNullOrBlank()
+  }
+
+  private fun reauthRequiredFeedError(sectionName: String): FeedState.Error {
+    val reason = _uiState.value.homeReauthReason
+      ?: "YouTube access permissions are missing or expired. Reauthorize your Google account to load $sectionName."
+    return FeedState.Error(
+      message = reason,
+      kind = FeedErrorKind.AUTH,
+      httpStatusCode = 403,
+      requiresReauth = true,
+    )
   }
 
   fun openVideo(item: MediaItem, queue: List<MediaItem> = listOf(item)) {
@@ -707,13 +882,38 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
               val account = runCatching {
                 mediaService.signInService.fetchAccountInfo(tokens.accessToken)
               }.getOrElse {
-                AccountInfo("", "Google Account", "", "")
+                _uiState.value.account ?: AccountInfo("", "Google Account", "", "")
               }
+              val grantedScope = tokens.scope.trim()
+              if (AuthSession.isScopeExplicitlyInsufficient(grantedScope)) {
+                val reason = "Google did not grant YouTube access permissions. Tap Reauthorize and check the YouTube access permission on Google's consent screen."
+                val marker = AuthSession("", "", 0L, account, grantedScope, true)
+                sessionStore.save(marker)
+                mediaService.signInService.setSession(marker)
+                (mediaService.contentService as? YouTubeContentService)?.invalidateHomeCache()
+                _uiState.update {
+                  it.copy(
+                    account = account,
+                    authState = AuthUiState.ReauthorizationRequired(account, reason),
+                    homeNeedsReauth = true,
+                    homeReauthReason = reason,
+                    subsFeed = reauthRequiredFeedError("Subscriptions"),
+                    watchLaterFeed = FeedState.Idle,
+                    playlistsFeed = FeedState.Idle,
+                  )
+                }
+                Log.w(TAG, "OAuth token issued without YouTube scope; prompting reauthorization")
+                loadAnonymousHomeFeed()
+                return@launch
+              }
+
               val session = AuthSession(
                 tokens.accessToken,
                 tokens.refreshToken,
                 System.currentTimeMillis() + tokens.expiresInSeconds * 1_000L,
                 account,
+                grantedScope,
+                false,
               )
               sessionStore.save(session)
               mediaService.signInService.setSession(session)
@@ -722,6 +922,8 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                   account = account,
                   authState = AuthUiState.Authorized(account),
+                  homeNeedsReauth = false,
+                  homeReauthReason = null,
                   subsFeed = FeedState.Idle,
                   watchLaterFeed = FeedState.Idle,
                   playlistsFeed = FeedState.Idle,
@@ -757,10 +959,24 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun startReauthorization() {
+    startGoogleSignIn()
+  }
+
   fun cancelGoogleSignIn() {
     authJob?.cancel()
-    _uiState.update {
-      it.copy(authState = if (it.account != null) AuthUiState.Authorized(it.account) else AuthUiState.SignedOut)
+    _uiState.update { state ->
+      val nextAuth = when {
+        mediaService.signInService.isReauthRequired || state.homeNeedsReauth ->
+          AuthUiState.ReauthorizationRequired(
+            state.account,
+            state.homeReauthReason
+              ?: "YouTube access permissions are missing or expired. Please reauthorize.",
+          )
+        state.account != null -> AuthUiState.Authorized(state.account)
+        else -> AuthUiState.SignedOut
+      }
+      state.copy(authState = nextAuth)
     }
   }
 
@@ -779,6 +995,8 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
         it.copy(
           account = null,
           authState = AuthUiState.SignedOut,
+          homeNeedsReauth = false,
+          homeReauthReason = null,
           subsFeed = FeedState.Idle,
           watchLaterFeed = FeedState.Idle,
           playlistsFeed = FeedState.Idle,
@@ -853,6 +1071,7 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
         message = message?.takeIf { it.isNotBlank() } ?: fallback,
         kind = kind,
         httpStatusCode = httpStatusCode,
+        requiresReauth = isInsufficientScope() || (kind == FeedErrorKind.AUTH && httpStatusCode == 401),
       )
     } else {
       FeedState.Error(

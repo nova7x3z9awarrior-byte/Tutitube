@@ -104,6 +104,8 @@ class AndroidAuthSessionStore(context: Context) : AuthSessionStore {
       obj.put("accessToken", session.accessToken)
       obj.put("refreshToken", session.refreshToken)
       obj.put("expiresAtMs", session.expiresAtMs)
+      obj.put("grantedScope", session.grantedScope)
+      obj.put("reauthRequired", session.isReauthRequired)
       session.accountInfo?.let { info ->
         val acct = JSONObject()
         acct.put("id", info.accountId)
@@ -120,7 +122,8 @@ class AndroidAuthSessionStore(context: Context) : AuthSessionStore {
         val obj = JSONObject(json)
         val accessToken = obj.optString("accessToken", "")
         val refreshToken = obj.optString("refreshToken", "")
-        if (accessToken.isEmpty() && refreshToken.isEmpty()) return null
+        val grantedScope = obj.optString("grantedScope", "")
+        val reauthRequired = obj.optBoolean("reauthRequired", false)
         val expiresAtMs = obj.optLong("expiresAtMs", 0L)
         val acctObj = obj.optJSONObject("account")
         val account = acctObj?.let {
@@ -131,7 +134,11 @@ class AndroidAuthSessionStore(context: Context) : AuthSessionStore {
             it.optString("avatar", ""),
           )
         }
-        AuthSession(accessToken, refreshToken, expiresAtMs, account)
+        val hasTokens = accessToken.isNotEmpty() || refreshToken.isNotEmpty()
+        if (!hasTokens && !(reauthRequired && account != null)) {
+          return null
+        }
+        AuthSession(accessToken, refreshToken, expiresAtMs, account, grantedScope, reauthRequired)
       }.getOrNull()
     }
   }

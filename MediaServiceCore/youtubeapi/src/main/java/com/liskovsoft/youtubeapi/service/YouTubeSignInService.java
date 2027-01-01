@@ -40,7 +40,10 @@ public final class YouTubeSignInService implements SignInService {
     @Override
     public boolean isSignedIn() {
         AuthSession session = mCurrentSession;
-        return session != null && !session.getAccessToken().isEmpty();
+        return session != null
+                && !session.isReauthRequired()
+                && !session.getAccessToken().isEmpty()
+                && !session.isScopeExplicitlyInsufficient();
     }
 
     @Override
@@ -57,10 +60,44 @@ public final class YouTubeSignInService implements SignInService {
     @Override
     public String getAccessToken() {
         AuthSession session = mCurrentSession;
-        if (session == null || session.getAccessToken().isEmpty()) {
+        if (session == null
+                || session.isReauthRequired()
+                || session.getAccessToken().isEmpty()
+                || session.isScopeExplicitlyInsufficient()) {
             return null;
         }
         return session.getAccessToken();
+    }
+
+    @Override
+    public String getGrantedScope() {
+        AuthSession session = mCurrentSession;
+        return session != null ? session.getGrantedScope() : "";
+    }
+
+    @Override
+    public boolean hasRequiredYouTubeScope() {
+        AuthSession session = mCurrentSession;
+        return session != null
+                && !session.isReauthRequired()
+                && !session.isScopeExplicitlyInsufficient();
+    }
+
+    @Override
+    public boolean isReauthRequired() {
+        AuthSession session = mCurrentSession;
+        return session != null && (session.isReauthRequired() || session.isScopeExplicitlyInsufficient());
+    }
+
+    @Override
+    public void markReauthorizationRequired(String rejectedScope) {
+        AuthSession session = mCurrentSession;
+        if (session == null) {
+            return;
+        }
+        AuthSession updated = session.asReauthRequired(rejectedScope);
+        mCurrentSession = updated;
+        notifyListener(updated);
     }
 
     @Override
@@ -112,6 +149,16 @@ public final class YouTubeSignInService implements SignInService {
 
     @Override
     public TokenResponse refreshAccessToken(String clientId, String clientSecret, String refreshToken) throws IOException {
+        return refreshAccessToken(clientId, clientSecret, refreshToken, "");
+    }
+
+    @Override
+    public TokenResponse refreshAccessToken(
+            String clientId,
+            String clientSecret,
+            String refreshToken,
+            String previousScope
+    ) throws IOException {
         if (Helpers.isNullOrBlank(clientId) || Helpers.isNullOrBlank(refreshToken)) {
             throw new FeedException(FeedErrorKind.AUTH, 0, "Cannot refresh token without client ID and refresh token");
         }
@@ -133,16 +180,18 @@ public final class YouTubeSignInService implements SignInService {
             );
         }
         TokenResponse refreshed = parseTokenResponse(response.body);
-        if (refreshed.getRefreshToken().isEmpty()) {
-            return new TokenResponse(
-                    refreshed.getAccessToken(),
-                    refreshToken,
-                    refreshed.getExpiresInSeconds(),
-                    refreshed.getTokenType(),
-                    refreshed.getScope()
-            );
-        }
-        return refreshed;
+        String effectiveRefresh = refreshed.getRefreshToken().isEmpty() ? refreshToken : refreshed.getRefreshToken();
+        // Per RFC 6749 §5.1, omitted scope on refresh retains previousScope; an explicit scope supersedes it.
+        String effectiveScope = refreshed.getScope().isEmpty()
+                ? (previousScope != null ? previousScope.trim() : "")
+                : refreshed.getScope();
+        return new TokenResponse(
+                refreshed.getAccessToken(),
+                effectiveRefresh,
+                refreshed.getExpiresInSeconds(),
+                refreshed.getTokenType(),
+                effectiveScope
+        );
     }
 
     @Override

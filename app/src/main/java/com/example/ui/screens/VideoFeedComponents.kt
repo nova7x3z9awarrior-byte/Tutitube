@@ -35,8 +35,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -71,6 +73,9 @@ fun VideoFeedList(
   onVideoClick: (MediaItem, List<MediaItem>) -> Unit,
   modifier: Modifier = Modifier,
   onLoadMore: (() -> Unit)? = null,
+  onReauthorize: (() -> Unit)? = null,
+  onBrowseAnonymous: (() -> Unit)? = null,
+  reauthBannerMessage: String? = null,
   contentPadding: PaddingValues = PaddingValues(16.dp),
 ) {
   when (feedState) {
@@ -101,16 +106,37 @@ fun VideoFeedList(
           stringResource(R.string.error_title_http)
         }
         FeedErrorKind.PARSE -> Icons.Outlined.BrokenImage to stringResource(R.string.error_title_parse)
-        FeedErrorKind.AUTH -> Icons.Outlined.Lock to stringResource(R.string.error_title_auth)
+        FeedErrorKind.AUTH -> Icons.Outlined.Lock to if (feedState.requiresReauth) {
+          stringResource(R.string.label_auth_reauth_title)
+        } else {
+          stringResource(R.string.error_title_auth)
+        }
         FeedErrorKind.CONFIG -> Icons.Outlined.Settings to stringResource(R.string.error_title_config)
         FeedErrorKind.UNKNOWN -> Icons.Outlined.ErrorOutline to stringResource(R.string.error_title_unknown)
+      }
+      val primaryLabel = if (feedState.requiresReauth && onReauthorize != null) {
+        stringResource(R.string.action_reauthorize_google)
+      } else {
+        stringResource(R.string.action_retry)
+      }
+      val primaryAction = if (feedState.requiresReauth && onReauthorize != null) {
+        onReauthorize
+      } else {
+        onRetry
       }
       EmptyStateView(
         icon = errorIcon,
         title = errorTitle,
         description = feedState.message,
-        actionLabel = stringResource(R.string.action_retry),
-        onAction = onRetry,
+        actionLabel = primaryLabel,
+        onAction = primaryAction,
+        secondaryActionLabel = if (feedState.requiresReauth && onBrowseAnonymous != null) {
+          stringResource(R.string.action_browse_without_signin)
+        } else {
+          null
+        },
+        onSecondaryAction = if (feedState.requiresReauth) onBrowseAnonymous else null,
+        isAuthAction = feedState.requiresReauth && onReauthorize != null,
         modifier = modifier.testTag("feed_error_state"),
       )
     }
@@ -147,6 +173,52 @@ fun VideoFeedList(
           contentPadding = contentPadding,
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+          if (!reauthBannerMessage.isNullOrBlank()) {
+            item(key = "home_reauth_banner", contentType = "banner") {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("home_reauth_banner"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.Lock,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = reauthBannerMessage,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
+                  if (onReauthorize != null) {
+                    TextButton(
+                      onClick = onReauthorize,
+                      modifier = Modifier
+                        .align(Alignment.End)
+                        .testTag("home_reauth_button"),
+                    ) {
+                      Text(stringResource(R.string.action_reauthorize_google))
+                    }
+                  }
+                }
+              }
+            }
+          }
+
           if (feedState.sourceLabel.equals("Explore Topics", ignoreCase = true)
             || feedState.sourceLabel.equals("Trending", ignoreCase = true)
           ) {
@@ -331,6 +403,9 @@ fun EmptyStateView(
   description: String,
   actionLabel: String? = null,
   onAction: (() -> Unit)? = null,
+  secondaryActionLabel: String? = null,
+  onSecondaryAction: (() -> Unit)? = null,
+  isAuthAction: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   Box(
@@ -373,15 +448,23 @@ fun EmptyStateView(
         Spacer(Modifier.height(4.dp))
         Button(
           onClick = onAction,
-          modifier = Modifier.testTag("empty_state_action_button"),
+          modifier = Modifier.testTag(if (isAuthAction) "reauthorize_action_button" else "empty_state_action_button"),
         ) {
           Icon(
-            imageVector = Icons.Rounded.Refresh,
+            imageVector = if (isAuthAction) Icons.Outlined.Lock else Icons.Rounded.Refresh,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
           )
           Spacer(Modifier.width(6.dp))
           Text(text = actionLabel)
+        }
+      }
+      if (secondaryActionLabel != null && onSecondaryAction != null) {
+        OutlinedButton(
+          onClick = onSecondaryAction,
+          modifier = Modifier.testTag("browse_without_signin_button"),
+        ) {
+          Text(text = secondaryActionLabel)
         }
       }
     }
