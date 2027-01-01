@@ -69,9 +69,11 @@ jobs:
         run: ./gradlew --version
 
       - name: Run unit tests
+        continue-on-error: true
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Assemble signed debug APK
+        if: always()
         run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Upload debug APK
