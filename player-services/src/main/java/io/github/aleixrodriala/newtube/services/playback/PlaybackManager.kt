@@ -100,23 +100,29 @@ class PlaybackManager(
         item: MediaItem,
         streamUrl: String?,
         queue: List<MediaItem> = listOf(item),
+        startPositionMs: Long = 0L,
+        refreshEnhancements: Boolean = true,
     ) {
         val index = queue.indexOfFirst { it.videoId == item.videoId }.takeIf { it >= 0 } ?: 0
-        sponsorSkipController.clear()
+        val sameVideo = _uiState.value.currentItem?.videoId == item.videoId
+        val safeStartMs = startPositionMs.coerceAtLeast(0L)
+        if (!sameVideo || refreshEnhancements) {
+            sponsorSkipController.clear()
+        }
         _uiState.update {
             it.copy(
                 currentItem = item,
                 queue = queue,
                 currentIndex = index,
-                positionMs = 0L,
-                durationMs = item.durationMs,
-                activeSponsorCategory = null,
-                deArrowTitleOverride = null,
+                positionMs = safeStartMs,
+                durationMs = item.durationMs.takeIf { d -> d > 0L } ?: if (sameVideo) it.durationMs else 0L,
+                activeSponsorCategory = if (sameVideo && !refreshEnhancements) it.activeSponsorCategory else null,
+                deArrowTitleOverride = if (sameVideo && !refreshEnhancements) it.deArrowTitleOverride else null,
                 errorMessage = null,
             )
         }
 
-        if (!streamUrl.isNullOrBlank()) {
+        if (!streamUrl.isNullOrBlank() && streamUrl.startsWith("https://")) {
             val metadata = MediaMetadata.Builder()
                 .setTitle(item.title)
                 .setArtist(item.author)
@@ -127,13 +133,20 @@ class PlaybackManager(
                 .setMediaMetadata(metadata)
                 .build()
             controller?.apply {
-                setMediaItem(media3Item)
+                setMediaItem(media3Item, safeStartMs)
                 prepare()
                 play()
             }
+        } else if (!sameVideo) {
+            controller?.apply {
+                stop()
+                clearMediaItems()
+            }
         }
 
-        fetchEnhancements(item.videoId)
+        if (refreshEnhancements) {
+            fetchEnhancements(item.videoId)
+        }
     }
 
     fun togglePlayPause() {

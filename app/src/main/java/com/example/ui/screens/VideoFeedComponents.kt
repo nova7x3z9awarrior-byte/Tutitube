@@ -18,9 +18,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -33,20 +38,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.state.FeedState
+import com.liskovsoft.mediaserviceinterfaces.data.FeedErrorKind
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.sharedutils.helpers.Helpers
 
@@ -59,6 +70,7 @@ fun VideoFeedList(
   onRetry: () -> Unit,
   onVideoClick: (MediaItem, List<MediaItem>) -> Unit,
   modifier: Modifier = Modifier,
+  onLoadMore: (() -> Unit)? = null,
   contentPadding: PaddingValues = PaddingValues(16.dp),
 ) {
   when (feedState) {
@@ -68,24 +80,40 @@ fun VideoFeedList(
       description = emptyDesc,
       actionLabel = stringResource(R.string.action_retry),
       onAction = onRetry,
-      modifier = modifier,
+      modifier = modifier.testTag("feed_idle_state"),
     )
 
     is FeedState.Loading -> Box(
-      modifier = modifier.fillMaxSize(),
+      modifier = modifier
+        .fillMaxSize()
+        .testTag("feed_loading_state"),
       contentAlignment = Alignment.Center,
     ) {
       CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
     }
 
-    is FeedState.Error -> EmptyStateView(
-      icon = Icons.Outlined.CloudOff,
-      title = emptyTitle,
-      description = stringResource(R.string.error_generic_network, feedState.message),
-      actionLabel = stringResource(R.string.action_retry),
-      onAction = onRetry,
-      modifier = modifier,
-    )
+    is FeedState.Error -> {
+      val (errorIcon, errorTitle) = when (feedState.kind) {
+        FeedErrorKind.NETWORK -> Icons.Outlined.CloudOff to stringResource(R.string.error_title_network)
+        FeedErrorKind.HTTP -> Icons.Outlined.ErrorOutline to if (feedState.httpStatusCode > 0) {
+          "${stringResource(R.string.error_title_http)} (HTTP ${feedState.httpStatusCode})"
+        } else {
+          stringResource(R.string.error_title_http)
+        }
+        FeedErrorKind.PARSE -> Icons.Outlined.BrokenImage to stringResource(R.string.error_title_parse)
+        FeedErrorKind.AUTH -> Icons.Outlined.Lock to stringResource(R.string.error_title_auth)
+        FeedErrorKind.CONFIG -> Icons.Outlined.Settings to stringResource(R.string.error_title_config)
+        FeedErrorKind.UNKNOWN -> Icons.Outlined.ErrorOutline to stringResource(R.string.error_title_unknown)
+      }
+      EmptyStateView(
+        icon = errorIcon,
+        title = errorTitle,
+        description = feedState.message,
+        actionLabel = stringResource(R.string.action_retry),
+        onAction = onRetry,
+        modifier = modifier.testTag("feed_error_state"),
+      )
+    }
 
     is FeedState.Success -> {
       if (feedState.items.isEmpty()) {
@@ -95,16 +123,55 @@ fun VideoFeedList(
           description = emptyDesc,
           actionLabel = stringResource(R.string.action_retry),
           onAction = onRetry,
-          modifier = modifier,
+          modifier = modifier.testTag("feed_empty_state"),
         )
       } else {
+        val listState = rememberLazyListState()
+        val shouldLoadMore by remember(feedState.items.size, feedState.hasNextPage, feedState.isLoadingMore) {
+          derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            feedState.hasNextPage && !feedState.isLoadingMore && lastVisible >= feedState.items.size - 3
+          }
+        }
+        LaunchedEffect(shouldLoadMore) {
+          if (shouldLoadMore) {
+            onLoadMore?.invoke()
+          }
+        }
+
         LazyColumn(
+          state = listState,
           modifier = modifier
             .fillMaxSize()
             .testTag("video_feed_list"),
           contentPadding = contentPadding,
           verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+          if (feedState.sourceLabel.equals("Explore Topics", ignoreCase = true)
+            || feedState.sourceLabel.equals("Trending", ignoreCase = true)
+          ) {
+            item(key = "feed_source_banner", contentType = "banner") {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("feed_topics_banner"),
+              ) {
+                Text(
+                  text = if (feedState.sourceLabel.equals("Explore Topics", ignoreCase = true)) {
+                    stringResource(R.string.label_source_explore_topics)
+                  } else {
+                    stringResource(R.string.label_source_trending)
+                  },
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+              }
+            }
+          }
+
           items(
             items = feedState.items,
             key = { it.videoId },
@@ -114,6 +181,30 @@ fun VideoFeedList(
               item = item,
               onClick = { onVideoClick(item, feedState.items) },
             )
+          }
+
+          if (feedState.isLoadingMore) {
+            item(key = "loading_more_footer", contentType = "footer") {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(20.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = stringResource(R.string.label_loading_more),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
           }
         }
       }
@@ -127,8 +218,16 @@ fun VideoCard(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val durationText = remember(item.durationMs, item.isLive) {
     if (item.isLive) null else Helpers.formatDurationMs(item.durationMs)
+  }
+  val imageRequest = remember(item.thumbnailUrl) {
+    ImageRequest.Builder(context)
+      .data(item.thumbnailUrl)
+      .allowRgb565(true)
+      .crossfade(false)
+      .build()
   }
 
   Card(
@@ -150,7 +249,7 @@ fun VideoCard(
       ) {
         if (item.thumbnailUrl.isNotBlank()) {
           AsyncImage(
-            model = item.thumbnailUrl,
+            model = imageRequest,
             contentDescription = stringResource(R.string.cd_video_thumbnail, item.title),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

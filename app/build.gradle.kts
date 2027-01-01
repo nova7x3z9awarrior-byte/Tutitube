@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -20,6 +21,19 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envFile = rootProject.file(".env")
+    val envProps = Properties().apply {
+      if (envFile.exists()) {
+        envFile.inputStream().use { load(it) }
+      }
+    }
+    fun readOAuthConfig(key: String): String {
+      val raw = envProps.getProperty(key) ?: System.getenv(key) ?: ""
+      return raw.trim().removeSurrounding("\"").replace("\\", "\\\\").replace("\"", "\\\"")
+    }
+    buildConfigField("String", "YOUTUBE_OAUTH_CLIENT_ID", "\"${readOAuthConfig("YOUTUBE_OAUTH_CLIENT_ID")}\"")
+    buildConfigField("String", "YOUTUBE_OAUTH_CLIENT_SECRET", "\"${readOAuthConfig("YOUTUBE_OAUTH_CLIENT_SECRET")}\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -76,6 +90,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("YOUTUBE_OAUTH_CLIENT_ID")
+  ignoreList.add("YOUTUBE_OAUTH_CLIENT_SECRET")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -119,5 +135,8 @@ dependencies {
   testImplementation(libs.androidx.core)
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)
+  testImplementation(libs.androidx.compose.ui.test.junit4)
+  testImplementation(libs.kotlinx.coroutines.test)
   debugImplementation(libs.androidx.compose.ui.tooling)
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

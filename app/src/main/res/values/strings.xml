@@ -104,4 +104,68 @@
     <string name="label_offline_queued">Saved to Downloads queue</string>
     <string name="label_offline_unavailable">No direct stream URL available to download yet</string>
     <string name="error_generic_network">Could not reach service: %1$s</string>
+
+    <!-- Feed error categories & pagination -->
+    <string name="error_title_network">Network connection failed</string>
+    <string name="error_title_http">YouTube returned an error</string>
+    <string name="error_title_parse">Could not read feed response</string>
+    <string name="error_title_auth">Authorization required</string>
+    <string name="error_title_unknown">Could not load videos</string>
+    <string name="home_true_empty_title">No videos returned</string>
+    <string name="home_true_empty_desc">YouTube returned an empty feed for this request. Try Refresh or use Search above.</string>
+    <string name="subs_true_empty_title">No subscription videos</string>
+    <string name="subs_true_empty_desc">YouTube returned no items for your subscriptions feed right now.</string>
+    <string name="watch_later_empty_title">Watch Later is empty</string>
+    <string name="watch_later_empty_desc">Videos saved to Watch Later will appear here.</string>
+    <string name="playlists_empty_title">No playlists found</string>
+    <string name="playlists_empty_desc">Your YouTube playlists will appear here when available.</string>
+    <string name="label_source_trending">Showing Trending (anonymous Home was empty)</string>
+    <string name="label_loading_more">Loading more videos…</string>
+    <string name="filter_subscriptions">Subscriptions</string>
+    <string name="filter_watch_later">Watch Later</string>
+    <string name="filter_playlists">Playlists</string>
+
+    <!-- OAuth Device Authorization Flow -->
+    <string name="action_connect_google">Connect Google Account</string>
+    <string name="action_open_google_auth">Open Google Authorization Page</string>
+    <string name="action_copy_code">Copy Code</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_try_again">Try Again</string>
+    <string name="label_code_copied">Device code copied</string>
+    <string name="label_auth_signed_out_desc">Sign in with Google device authorization to unlock Subscriptions, Watch Later, Playlists, and personalized feeds.</string>
+    <string name="label_auth_requesting_code">Requesting device code from Google…</string>
+    <string name="label_auth_enter_code_step">Open the Google authorization page and enter this code:</string>
+    <string name="label_auth_waiting">Waiting for authorization…</string>
+    <string name="label_auth_expires_in">Expires in %1$s</string>
+    <string name="label_auth_expired">The device code expired before authorization completed.</string>
+    <string name="label_auth_access_denied">Authorization was denied in Google.</string>
+    <string name="label_auth_signing_out">Signing out…</string>
+    <string name="label_auth_missing_config_title">OAuth Client ID Not Configured</string>
+    <string name="label_auth_missing_config_desc">To enable Google Account Sign-In without asking users for credentials, set YOUTUBE_OAUTH_CLIENT_ID (and optional YOUTUBE_OAUTH_CLIENT_SECRET) in the AI Studio Secrets panel, then rebuild. Home and Search work without signing in.</string>
+    <string name="label_auth_connected">Connected to Google</string>
+    <string name="cd_copy_code">Copy device code</string>
+    <string name="cd_account_avatar">Google account avatar</string>
+    <string name="error_title_config">Configuration error</string>
+    <string name="label_source_explore_topics">Showing Explore Topics (Music, Gaming, News &amp; Sports)</string>
+    <string name="label_auth_fetching_config">Loading Google sign-in configuration…</string>
+
+    <!-- Stream resolution & playability states -->
+    <string name="label_stream_resolving">Resolving stream…</string>
+    <string name="label_stream_badge">%1$s • %2$s</string>
+    <string name="label_stream_audio_only">Audio Only</string>
+    <string name="label_stream_mode">Playback Mode &amp; Quality</string>
+    <string name="label_stream_unavailable_title">Video unavailable</string>
+    <string name="label_stream_age_restricted_title">Age-restricted video</string>
+    <string name="label_stream_region_restricted_title">Not available in your region</string>
+    <string name="label_stream_login_required_title">Sign in required</string>
+    <string name="label_stream_blocked_title">Temporarily blocked by YouTube</string>
+    <string name="label_stream_live_offline_title">Live stream is offline</string>
+    <string name="label_stream_cipher_title">Signature decipherer required</string>
+    <string name="label_stream_cipher_desc">YouTube returned %1$d cipher-protected format(s) from %2$s. No JavaScript decipherer is bundled in this build.</string>
+    <string name="label_stream_cipher_desc_n">YouTube returned %1$d cipher-protected format(s) with n-parameter throttling from %2$s. No JavaScript decipherer is bundled in this build.</string>
+    <string name="label_stream_error_title">Playback stream error</string>
+    <string name="label_quality_360p">360p</string>
+    <string name="label_quality_720p">720p</string>
+    <string name="label_quality_1080p">1080p</string>
+    <string name="label_audio_only_active">Playing audio-only stream</string>
 </resources>

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.ui.FoundationViewModel
 import com.example.ui.Part1FoundationScreen
+import com.example.ui.state.AccountLibraryFilter
 import com.example.ui.state.NewTubeTab
 import com.example.ui.state.NewTubeUiState
 import com.example.ui.state.NewTubeViewModel
@@ -220,7 +222,7 @@ fun NewTubeApp(
                     IconButton(
                       onClick = {
                         if (state.currentTab == NewTubeTab.HOME) viewModel.refreshHomeFeed()
-                        else viewModel.refreshSubscriptionsFeed()
+                        else viewModel.refreshCurrentLibraryFeed()
                       },
                       modifier = Modifier.testTag("refresh_feed_button"),
                     ) {
@@ -303,14 +305,19 @@ fun NewTubeApp(
       ) {
         WatchPlayerOverlay(
           playback = state.playback,
-          streamUrl = state.activeStreamUrl,
+          streamState = state.streamState,
+          maxQualityHeight = state.settings.maxQualityHeight,
+          isAudioOnlyMode = state.isAudioOnlyMode,
           dislikeData = state.activeDislikeData,
           player = viewModel.playbackManager.getPlayer(),
           onMinimize = { viewModel.setPlayerExpanded(false) },
           onClose = viewModel::closePlayer,
+          onRetry = viewModel::retryCurrentVideo,
           onTogglePlayPause = viewModel.playbackManager::togglePlayPause,
           onSeekBy = viewModel.playbackManager::seekBy,
           onSelectSpeed = viewModel.playbackManager::setPlaybackSpeed,
+          onSelectQuality = viewModel::setMaxQuality,
+          onToggleAudioOnly = viewModel::toggleAudioOnlyPlayback,
           onToggleRepeat = viewModel.playbackManager::setRepeatEnabled,
           onEnterPip = onEnterPip,
           onSaveVideo = { viewModel.enqueueOfflineDownload(audioOnly = false) },
@@ -342,10 +349,11 @@ private fun MainContent(
     NewTubeTab.HOME -> VideoFeedList(
       feedState = state.homeFeed,
       emptyIcon = Icons.Outlined.Home,
-      emptyTitle = stringResource(R.string.home_empty_title),
-      emptyDesc = stringResource(R.string.home_empty_desc),
+      emptyTitle = stringResource(R.string.home_true_empty_title),
+      emptyDesc = stringResource(R.string.home_true_empty_desc),
       onRetry = viewModel::refreshHomeFeed,
       onVideoClick = viewModel::openVideo,
+      onLoadMore = viewModel::loadMoreHomeFeed,
     )
 
     NewTubeTab.SUBSCRIPTIONS -> {
@@ -358,14 +366,64 @@ private fun MainContent(
           onAction = { viewModel.selectTab(NewTubeTab.YOU) },
         )
       } else {
-        VideoFeedList(
-          feedState = state.subsFeed,
-          emptyIcon = Icons.Outlined.Subscriptions,
-          emptyTitle = stringResource(R.string.subs_signed_out_title),
-          emptyDesc = stringResource(R.string.subs_signed_out_desc),
-          onRetry = viewModel::refreshSubscriptionsFeed,
-          onVideoClick = viewModel::openVideo,
-        )
+        Column(modifier = Modifier.fillMaxSize()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FilterChip(
+              selected = state.accountLibraryFilter == AccountLibraryFilter.SUBSCRIPTIONS,
+              onClick = { viewModel.selectAccountLibraryFilter(AccountLibraryFilter.SUBSCRIPTIONS) },
+              label = { Text(stringResource(R.string.filter_subscriptions)) },
+              modifier = Modifier.testTag("filter_subscriptions_chip"),
+            )
+            FilterChip(
+              selected = state.accountLibraryFilter == AccountLibraryFilter.WATCH_LATER,
+              onClick = { viewModel.selectAccountLibraryFilter(AccountLibraryFilter.WATCH_LATER) },
+              label = { Text(stringResource(R.string.filter_watch_later)) },
+              modifier = Modifier.testTag("filter_watch_later_chip"),
+            )
+            FilterChip(
+              selected = state.accountLibraryFilter == AccountLibraryFilter.PLAYLISTS,
+              onClick = { viewModel.selectAccountLibraryFilter(AccountLibraryFilter.PLAYLISTS) },
+              label = { Text(stringResource(R.string.filter_playlists)) },
+              modifier = Modifier.testTag("filter_playlists_chip"),
+            )
+          }
+
+          when (state.accountLibraryFilter) {
+            AccountLibraryFilter.SUBSCRIPTIONS -> VideoFeedList(
+              feedState = state.subsFeed,
+              emptyIcon = Icons.Outlined.Subscriptions,
+              emptyTitle = stringResource(R.string.subs_true_empty_title),
+              emptyDesc = stringResource(R.string.subs_true_empty_desc),
+              onRetry = viewModel::refreshSubscriptionsFeed,
+              onVideoClick = viewModel::openVideo,
+              onLoadMore = viewModel::loadMoreSubscriptionsFeed,
+              modifier = Modifier.weight(1f),
+            )
+            AccountLibraryFilter.WATCH_LATER -> VideoFeedList(
+              feedState = state.watchLaterFeed,
+              emptyIcon = Icons.Outlined.Subscriptions,
+              emptyTitle = stringResource(R.string.watch_later_empty_title),
+              emptyDesc = stringResource(R.string.watch_later_empty_desc),
+              onRetry = viewModel::refreshWatchLaterFeed,
+              onVideoClick = viewModel::openVideo,
+              modifier = Modifier.weight(1f),
+            )
+            AccountLibraryFilter.PLAYLISTS -> VideoFeedList(
+              feedState = state.playlistsFeed,
+              emptyIcon = Icons.Outlined.Subscriptions,
+              emptyTitle = stringResource(R.string.playlists_empty_title),
+              emptyDesc = stringResource(R.string.playlists_empty_desc),
+              onRetry = viewModel::refreshPlaylistsFeed,
+              onVideoClick = viewModel::openVideo,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
       }
     }
 
@@ -386,8 +444,10 @@ private fun MainContent(
       state = state,
       appVersionCode = BuildConfig.VERSION_CODE,
       appVersionName = BuildConfig.VERSION_NAME,
-      onRequestDeviceCode = viewModel::requestDeviceCode,
+      onStartGoogleSignIn = viewModel::startGoogleSignIn,
+      onCancelGoogleSignIn = viewModel::cancelGoogleSignIn,
       onSignOut = viewModel::signOut,
+      onShowMessage = viewModel::postMessage,
       onPairTv = viewModel::pairTv,
       onToggleHideShorts = viewModel::toggleHideShorts,
       onToggleSponsorBlock = viewModel::toggleSponsorBlock,

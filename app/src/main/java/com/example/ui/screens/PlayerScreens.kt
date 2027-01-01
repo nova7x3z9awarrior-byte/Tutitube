@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -68,9 +71,11 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ui.state.StreamResolutionState
 import com.github.vkay94.dtpv.DoubleTapConfig
 import com.github.vkay94.dtpv.DoubleTapGestureState
 import com.liskovsoft.mediaserviceinterfaces.data.DislikeData
+import com.liskovsoft.mediaserviceinterfaces.data.PlayabilityStatus
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.r0adkll.slidr.SlidrDismissCalculator
 import com.r0adkll.slidr.model.SlidrConfig
@@ -79,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val QUALITY_OPTIONS = listOf(360, 720, 1080)
 
 @Composable
 fun MiniPlayerBar(
@@ -160,14 +166,19 @@ fun MiniPlayerBar(
 @Composable
 fun WatchPlayerOverlay(
   playback: PlaybackUiState,
-  streamUrl: String?,
+  streamState: StreamResolutionState,
+  maxQualityHeight: Int,
+  isAudioOnlyMode: Boolean,
   dislikeData: DislikeData?,
   player: Player?,
   onMinimize: () -> Unit,
   onClose: () -> Unit,
+  onRetry: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onSeekBy: (Long) -> Unit,
   onSelectSpeed: (Float) -> Unit,
+  onSelectQuality: (Int) -> Unit,
+  onToggleAudioOnly: (Boolean) -> Unit,
   onToggleRepeat: (Boolean) -> Unit,
   onEnterPip: () -> Unit,
   onSaveVideo: () -> Unit,
@@ -249,40 +260,172 @@ fun WatchPlayerOverlay(
             )
           },
       ) {
-        if (!streamUrl.isNullOrBlank() && player != null) {
-          AndroidView(
-            factory = { ctx ->
-              PlayerView(ctx).apply {
-                useController = true
-                this.player = player
+        when (streamState) {
+          is StreamResolutionState.Ready -> {
+            if (player != null) {
+              AndroidView(
+                factory = { ctx ->
+                  PlayerView(ctx).apply {
+                    useController = true
+                    this.player = player
+                  }
+                },
+                update = { view ->
+                  if (view.player !== player) {
+                    view.player = player
+                  }
+                },
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              AsyncImage(
+                model = item.thumbnailUrl,
+                contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            if (streamState.isAudioOnly) {
+              Surface(
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                  .align(Alignment.Center)
+                  .padding(16.dp)
+                  .testTag("stream_audio_only_badge"),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.AudioFile,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.label_audio_only_active),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                  )
+                }
               }
-            },
-            update = { view ->
-              if (view.player !== player) {
-                view.player = player
+            }
+            if (streamState.clientUsed.isNotBlank()) {
+              Surface(
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                  .align(Alignment.TopEnd)
+                  .padding(8.dp)
+                  .testTag("stream_client_badge"),
+              ) {
+                Text(
+                  text = stringResource(R.string.label_stream_badge, streamState.clientUsed, streamState.qualityLabel),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onBackground,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
               }
-            },
-            modifier = Modifier.fillMaxSize(),
-          )
-        } else {
-          AsyncImage(
-            model = item.thumbnailUrl,
-            contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
-          Surface(
-            color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-              .align(Alignment.Center)
-              .padding(16.dp),
-          ) {
-            Text(
-              text = stringResource(R.string.label_watch_stream_pending),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onBackground,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            }
+          }
+
+          StreamResolutionState.Idle,
+          StreamResolutionState.Resolving -> {
+            AsyncImage(
+              model = item.thumbnailUrl,
+              contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Surface(
+              color = MaterialTheme.colorScheme.background.copy(alpha = 0.8f),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .align(Alignment.Center)
+                .padding(16.dp)
+                .testTag("stream_resolving_indicator"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+              ) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = stringResource(R.string.label_stream_resolving),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onBackground,
+                )
+              }
+            }
+          }
+
+          is StreamResolutionState.Unavailable -> {
+            AsyncImage(
+              model = item.thumbnailUrl,
+              contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+            val titleRes = when (streamState.kind) {
+              PlayabilityStatus.Kind.AGE_RESTRICTED -> R.string.label_stream_age_restricted_title
+              PlayabilityStatus.Kind.REGION_RESTRICTED -> R.string.label_stream_region_restricted_title
+              PlayabilityStatus.Kind.LOGIN_REQUIRED -> R.string.label_stream_login_required_title
+              PlayabilityStatus.Kind.TEMPORARILY_BLOCKED -> R.string.label_stream_blocked_title
+              PlayabilityStatus.Kind.LIVE_STREAM_OFFLINE -> R.string.label_stream_live_offline_title
+              else -> R.string.label_stream_unavailable_title
+            }
+            StreamStatusOverlay(
+              title = stringResource(titleRes),
+              detail = streamState.reason,
+              tag = "stream_unavailable_overlay",
+              onRetry = onRetry,
+              modifier = Modifier.align(Alignment.Center),
+            )
+          }
+
+          is StreamResolutionState.CipherRequired -> {
+            AsyncImage(
+              model = item.thumbnailUrl,
+              contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+            val clientName = streamState.clientUsed.ifBlank { "InnerTube" }
+            val desc = stringResource(
+              if (streamState.hasNParam) R.string.label_stream_cipher_desc_n else R.string.label_stream_cipher_desc,
+              streamState.cipherCount,
+              clientName,
+            )
+            StreamStatusOverlay(
+              title = stringResource(R.string.label_stream_cipher_title),
+              detail = desc,
+              tag = "stream_cipher_overlay",
+              onRetry = onRetry,
+              modifier = Modifier.align(Alignment.Center),
+            )
+          }
+
+          is StreamResolutionState.Error -> {
+            AsyncImage(
+              model = item.thumbnailUrl,
+              contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+            StreamStatusOverlay(
+              title = stringResource(R.string.label_stream_error_title),
+              detail = streamState.message,
+              tag = "stream_error_overlay",
+              onRetry = onRetry,
+              modifier = Modifier.align(Alignment.Center),
             )
           }
         }
@@ -397,14 +540,52 @@ fun WatchPlayerOverlay(
 
         // Speed chips
         Text(stringResource(R.string.label_speed), style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
           SPEED_OPTIONS.forEach { spd ->
             FilterChip(
               selected = playback.playbackSpeed == spd,
               onClick = { onSelectSpeed(spd) },
               label = { Text("${spd}x") },
+              modifier = Modifier.testTag("speed_chip_${spd.toString().replace('.', '_')}"),
             )
           }
+        }
+
+        // Quality & Audio-Only chips
+        Text(stringResource(R.string.label_stream_mode), style = MaterialTheme.typography.titleSmall)
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          QUALITY_OPTIONS.forEach { height ->
+            val labelRes = when (height) {
+              360 -> R.string.label_quality_360p
+              720 -> R.string.label_quality_720p
+              else -> R.string.label_quality_1080p
+            }
+            FilterChip(
+              selected = !isAudioOnlyMode && maxQualityHeight == height,
+              onClick = {
+                if (isAudioOnlyMode) onToggleAudioOnly(false)
+                onSelectQuality(height)
+              },
+              label = { Text(stringResource(labelRes)) },
+              modifier = Modifier.testTag("quality_chip_${height}p"),
+            )
+          }
+          FilterChip(
+            selected = isAudioOnlyMode,
+            onClick = { onToggleAudioOnly(!isAudioOnlyMode) },
+            label = { Text(stringResource(R.string.label_stream_audio_only)) },
+            modifier = Modifier.testTag("audio_only_toggle_chip"),
+          )
         }
 
         // Offline actions
@@ -433,6 +614,53 @@ fun WatchPlayerOverlay(
             Text(stringResource(R.string.action_save_audio))
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun StreamStatusOverlay(
+  title: String,
+  detail: String,
+  tag: String,
+  onRetry: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+    shape = RoundedCornerShape(12.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+    modifier = modifier
+      .padding(horizontal = 20.dp, vertical = 12.dp)
+      .testTag(tag),
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+        textAlign = TextAlign.Center,
+      )
+      if (detail.isNotBlank()) {
+        Text(
+          text = detail,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+          maxLines = 3,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      OutlinedButton(
+        onClick = onRetry,
+        modifier = Modifier.testTag("stream_retry_button"),
+      ) {
+        Text(stringResource(R.string.action_retry))
       }
     }
   }
