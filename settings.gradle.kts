@@ -50,3 +50,6 @@ val mediaServiceCoreRoot = file("MediaServiceCore")
 include(":mediaserviceinterfaces", ":youtubeapi")
 project(":mediaserviceinterfaces").projectDir = File(mediaServiceCoreRoot, "mediaserviceinterfaces")
 project(":youtubeapi").projectDir = File(mediaServiceCoreRoot, "youtubeapi")
+
+// Part 3: Player, Foreground Media3 Service, Downloads, PiP & TV Remote Pairing
+include(":player-services")

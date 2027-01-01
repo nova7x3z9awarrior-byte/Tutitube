@@ -112,6 +112,9 @@ dependencies {
   implementation(project(":mediaserviceinterfaces"))
   implementation(project(":youtubeapi"))
 
+  // Part 3: Media3 Player, Foreground Services, Downloads, PiP & TV Remote
+  implementation(project(":player-services"))
+
   testImplementation(libs.androidx.core)
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)

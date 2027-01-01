@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'io.github.aleixrodriala.newtube.services'
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        minSdk rootProject.ext.minSdkVersion
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    compileOptions {
+        sourceCompatibility rootProject.ext.javaVersion
+        targetCompatibility rootProject.ext.javaVersion
+    }
+}
+
+dependencies {
+    api project(':mediaserviceinterfaces')
+    api project(':youtubeapi')
+    implementation project(':sharedutils')
+    implementation project(':sabr-media3')
+    implementation project(':doubletapplayerview-media3')
+    implementation project(':filepicker-lib')
+
+    api 'androidx.media3:media3-exoplayer:1.6.1'
+    api 'androidx.media3:media3-exoplayer-dash:1.6.1'
+    api 'androidx.media3:media3-exoplayer-hls:1.6.1'
+    api 'androidx.media3:media3-session:1.6.1'
+    api 'androidx.media3:media3-datasource:1.6.1'
+    api 'androidx.media3:media3-ui:1.6.1'
+
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'androidx.core:core-ktx:1.18.0'
+}

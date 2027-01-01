@@ -1,0 +1,2 @@
+-keep class io.github.aleixrodriala.newtube.services.ModuleInfo { *; }
+-keep class io.github.aleixrodriala.newtube.services.playback.MediaPlaybackService { *; }
