@@ -9,6 +9,7 @@ plugins {
 
 val sharedConstants = gradle.extensions.extraProperties["sharedModulesConstants"] as java.io.File
 apply(from = sharedConstants)
+extra["javaVersion"] = JavaVersion.VERSION_17
 
 val okhttpVersion = extra["okhttpVersion"] as String
 val kotlinVersion = extra["kotlinVersion"] as String

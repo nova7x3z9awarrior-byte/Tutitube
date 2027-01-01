@@ -1,7 +1,8 @@
 package com.example
 
+import com.example.ui.state.LocalMediaItem
 import com.example.ui.state.WatchHistoryCodec
-import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
+import com.example.ui.state.displayThumbnailUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,8 +16,8 @@ class Part4UiStateTest {
 
   @Test
   fun watchHistoryCodec_roundTripsAndDeduplicates() {
-    val first = MediaItem("abc123def45", "Video One", "Creator A", "ch1", "https://i.ytimg.com/1.jpg", 120_000L, 1_000L, "1d ago", 0, false)
-    val second = MediaItem("xyz987uvw65", "Video Two", "Creator B", "ch2", "https://i.ytimg.com/2.jpg", 240_000L, 2_000L, "2d ago", 0, false)
+    val first = LocalMediaItem("abc123def45", "Video One", "Creator A", "ch1", "https://i.ytimg.com/1.jpg", 120_000L, "1d ago")
+    val second = LocalMediaItem("xyz987uvw65", "Video Two", "Creator B", "ch2", "https://i.ytimg.com/2.jpg", 240_000L, "2d ago")
 
     var history = WatchHistoryCodec.record(emptyList(), first)
     history = WatchHistoryCodec.record(history, second)
@@ -31,7 +32,7 @@ class Part4UiStateTest {
     assertEquals(2, decoded.size)
     assertEquals("Video One", decoded[0].title)
     assertEquals("Creator B", decoded[1].author)
-    assertTrue(decoded[0].thumbnailUrl.contains("1.jpg"))
+    assertTrue(decoded[0].displayThumbnailUrl.contains("1.jpg"))
   }
 
   @Test

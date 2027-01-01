@@ -6,14 +6,20 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
- * Configures a low-RAM friendly Coil ImageLoader with bounded caches and limited concurrent requests.
+ * Initializes SharedModules GlobalPreferences and configures a low-RAM friendly Coil ImageLoader.
  */
 class NewTubeApplication : Application(), ImageLoaderFactory {
+  override fun onCreate() {
+    super.onCreate()
+    GlobalPreferences.instance(this)
+  }
+
   override fun newImageLoader(): ImageLoader {
     val dispatcher = Dispatcher().apply {
       maxRequests = 8

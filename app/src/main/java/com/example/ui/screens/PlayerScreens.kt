@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -71,12 +71,13 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ui.state.FormatHelpers
+import com.example.ui.state.PlayabilityKind
 import com.example.ui.state.StreamResolutionState
+import com.example.ui.state.displayThumbnailUrl
 import com.github.vkay94.dtpv.DoubleTapConfig
 import com.github.vkay94.dtpv.DoubleTapGestureState
 import com.liskovsoft.mediaserviceinterfaces.data.DislikeData
-import com.liskovsoft.mediaserviceinterfaces.data.PlayabilityStatus
-import com.liskovsoft.sharedutils.helpers.Helpers
 import com.r0adkll.slidr.SlidrDismissCalculator
 import com.r0adkll.slidr.model.SlidrConfig
 import io.github.aleixrodriala.newtube.services.playback.PlaybackUiState
@@ -122,7 +123,7 @@ fun MiniPlayerBar(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         AsyncImage(
-          model = item.thumbnailUrl,
+          model = item.displayThumbnailUrl,
           contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
           contentScale = ContentScale.Crop,
           modifier = Modifier
@@ -139,7 +140,7 @@ fun MiniPlayerBar(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = item.author,
+            text = item.author.orEmpty(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -185,6 +186,8 @@ fun WatchPlayerOverlay(
   onSaveAudio: () -> Unit,
 ) {
   val item = playback.currentItem ?: return
+  val thumbUrl = item.displayThumbnailUrl
+  val videoKey = item.videoId.orEmpty()
   var dragOffsetY by remember { mutableFloatStateOf(0f) }
   val slidrConfig = remember { SlidrConfig() }
   val doubleTapState = remember { DoubleTapGestureState(DoubleTapConfig()) }
@@ -247,7 +250,7 @@ fun WatchPlayerOverlay(
           .fillMaxWidth()
           .aspectRatio(16f / 9f)
           .background(MaterialTheme.colorScheme.surfaceVariant)
-          .pointerInput(item.videoId) {
+          .pointerInput(videoKey) {
             detectTapGestures(
               onDoubleTap = { offset ->
                 val normX = if (size.width > 0) offset.x / size.width else 0.5f
@@ -279,7 +282,7 @@ fun WatchPlayerOverlay(
               )
             } else {
               AsyncImage(
-                model = item.thumbnailUrl,
+                model = thumbUrl,
                 contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -335,7 +338,7 @@ fun WatchPlayerOverlay(
           StreamResolutionState.Idle,
           StreamResolutionState.Resolving -> {
             AsyncImage(
-              model = item.thumbnailUrl,
+              model = thumbUrl,
               contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),
@@ -369,17 +372,17 @@ fun WatchPlayerOverlay(
 
           is StreamResolutionState.Unavailable -> {
             AsyncImage(
-              model = item.thumbnailUrl,
+              model = thumbUrl,
               contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),
             )
             val titleRes = when (streamState.kind) {
-              PlayabilityStatus.Kind.AGE_RESTRICTED -> R.string.label_stream_age_restricted_title
-              PlayabilityStatus.Kind.REGION_RESTRICTED -> R.string.label_stream_region_restricted_title
-              PlayabilityStatus.Kind.LOGIN_REQUIRED -> R.string.label_stream_login_required_title
-              PlayabilityStatus.Kind.TEMPORARILY_BLOCKED -> R.string.label_stream_blocked_title
-              PlayabilityStatus.Kind.LIVE_STREAM_OFFLINE -> R.string.label_stream_live_offline_title
+              PlayabilityKind.AGE_RESTRICTED -> R.string.label_stream_age_restricted_title
+              PlayabilityKind.REGION_RESTRICTED -> R.string.label_stream_region_restricted_title
+              PlayabilityKind.LOGIN_REQUIRED -> R.string.label_stream_login_required_title
+              PlayabilityKind.TEMPORARILY_BLOCKED -> R.string.label_stream_blocked_title
+              PlayabilityKind.LIVE_STREAM_OFFLINE -> R.string.label_stream_live_offline_title
               else -> R.string.label_stream_unavailable_title
             }
             StreamStatusOverlay(
@@ -391,31 +394,9 @@ fun WatchPlayerOverlay(
             )
           }
 
-          is StreamResolutionState.CipherRequired -> {
-            AsyncImage(
-              model = item.thumbnailUrl,
-              contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
-            val clientName = streamState.clientUsed.ifBlank { "InnerTube" }
-            val desc = stringResource(
-              if (streamState.hasNParam) R.string.label_stream_cipher_desc_n else R.string.label_stream_cipher_desc,
-              streamState.cipherCount,
-              clientName,
-            )
-            StreamStatusOverlay(
-              title = stringResource(R.string.label_stream_cipher_title),
-              detail = desc,
-              tag = "stream_cipher_overlay",
-              onRetry = onRetry,
-              modifier = Modifier.align(Alignment.Center),
-            )
-          }
-
           is StreamResolutionState.Error -> {
             AsyncImage(
-              model = item.thumbnailUrl,
+              model = thumbUrl,
               contentDescription = stringResource(R.string.cd_video_thumbnail, playback.displayTitle),
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),
@@ -487,7 +468,7 @@ fun WatchPlayerOverlay(
           color = MaterialTheme.colorScheme.onBackground,
         )
         Text(
-          text = item.author,
+          text = item.author.orEmpty(),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -500,11 +481,11 @@ fun WatchPlayerOverlay(
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
               Icon(Icons.Outlined.ThumbUp, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
-              Text(Helpers.formatCompactCount(ryd.likes), style = MaterialTheme.typography.labelMedium)
+              Text(FormatHelpers.formatCompactCount(ryd.likeCount), style = MaterialTheme.typography.labelMedium)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
               Icon(Icons.Outlined.ThumbDown, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text(Helpers.formatCompactCount(ryd.dislikes), style = MaterialTheme.typography.labelMedium)
+              Text(FormatHelpers.formatCompactCount(ryd.dislikeCount), style = MaterialTheme.typography.labelMedium)
             }
           }
         }

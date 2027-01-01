@@ -1,26 +1,39 @@
 package io.github.aleixrodriala.newtube.services.remote
 
-import com.liskovsoft.youtubeapi.common.helpers.ServiceHttpClient
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
-import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 /**
  * SmartTube / YouTube TV Lounge code pairing client with strict code validation.
  */
 class TvRemotePairingClient(
-    private val httpClient: ServiceHttpClient = ServiceHttpClient(),
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build(),
 ) {
     @Throws(IOException::class)
     fun pairWithCode(rawCode: String): PairedTvDevice {
         val code = normalizePairingCode(rawCode)
             ?: throw IOException("Enter a valid 12-digit TV link code")
-        val body = "pairing_code=${URLEncoder.encode(code, "UTF-8")}"
-        val response = httpClient.postForm(GET_SCREEN_URL, body)
-        if (!response.isSuccessful) {
-            throw IOException("TV pairing failed (HTTP ${response.code})")
+        val formBody = FormBody.Builder()
+            .add("pairing_code", code)
+            .build()
+        val request = Request.Builder()
+            .url(GET_SCREEN_URL)
+            .post(formBody)
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("TV pairing failed (HTTP ${response.code})")
+            }
+            val bodyStr = response.body.string()
+            return parsePairedDevice(bodyStr)
         }
-        return parsePairedDevice(response.body)
     }
 
     companion object {

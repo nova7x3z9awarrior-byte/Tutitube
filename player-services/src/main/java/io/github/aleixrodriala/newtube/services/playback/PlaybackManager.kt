@@ -10,9 +10,10 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.liskovsoft.mediaserviceinterfaces.ServiceManager
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.sharedutils.mylogger.Log
-import com.liskovsoft.youtubeapi.service.YouTubeMediaService
+import com.liskovsoft.youtubeapi.service.YouTubeServiceManager
 import io.github.aleixrodriala.sabr.SabrProtocolConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ import kotlinx.coroutines.launch
  */
 class PlaybackManager(
     context: Context,
-    private val service: YouTubeMediaService = YouTubeMediaService.instance(),
+    private val service: ServiceManager = YouTubeServiceManager.instance(),
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -203,18 +204,18 @@ class PlaybackManager(
         scope.cancel()
     }
 
-    private fun fetchEnhancements(videoId: String) {
-        if (videoId.isBlank()) return
+    private fun fetchEnhancements(videoId: String?) {
+        if (videoId.isNullOrBlank()) return
         scope.launch(Dispatchers.IO) {
             if (sponsorBlockEnabled) {
-                runCatching { service.sponsorBlockService.getSkipSegments(videoId, emptyList()) }
+                runCatching { service.mediaItemService.getSponsorSegments(videoId).orEmpty() }
                     .onSuccess { segments -> sponsorSkipController.loadSegments(videoId, segments) }
                     .onFailure { Log.d(TAG, "SponsorBlock unavailable for $videoId") }
             }
             if (deArrowEnabled) {
-                runCatching { service.deArrowService.getBranding(videoId) }
+                runCatching { service.mediaItemService.getDeArrowDataObserve(videoId).blockingFirst() }
                     .onSuccess { branding ->
-                        val title = branding?.suggestedTitle
+                        val title = branding?.title
                         if (!title.isNullOrBlank()) {
                             _uiState.update { current ->
                                 if (current.currentItem?.videoId == videoId) {

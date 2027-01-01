@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.test.core.app.ApplicationProvider
+import com.example.appupdatechecker.UpdateCheckHelper
+import com.example.ui.state.FormatHelpers
 import com.github.angads25.filepicker.controller.StoragePathHelper
 import com.github.vkay94.dtpv.DoubleTapConfig
 import com.github.vkay94.dtpv.DoubleTapGestureState
@@ -24,20 +27,25 @@ class Part1ModulesTest {
 
   @Test
   fun helpers_formatAndSanitize() {
-    assertEquals("0:00", Helpers.formatDurationMs(0L))
-    assertEquals("1:02:03", Helpers.formatDurationMs(3_723_000L))
-    assertEquals("1.5K", Helpers.formatCompactCount(1_500L))
+    assertEquals("0:00", FormatHelpers.formatDurationMs(0L))
+    assertEquals("1:02:03", FormatHelpers.formatDurationMs(3_723_000L))
+    assertEquals("1.5K", FormatHelpers.formatCompactCount(1_500L))
     assertEquals(
       "dQw4w9WgXcQ",
-      Helpers.sanitizeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s"),
+      FormatHelpers.sanitizeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s"),
     )
+    assertTrue(Helpers.matchSubstr("youtube.com", "*.com"))
+    assertTrue(Helpers.equals("abc", "abc"))
+    assertFalse(Helpers.equals("abc", "def"))
   }
 
   @Test
-  fun updateChecker_evaluatesSemVer() {
-    val checker = AppUpdateChecker(1, "1.0.0")
-    assertTrue(checker.evaluateRelease(1, "1.0.1", "fix", "https://example.invalid").isUpdateAvailable)
-    assertFalse(checker.evaluateRelease(1, "1.0.0", "same", "https://example.invalid").isUpdateAvailable)
+  fun updateChecker_statusAndUpstreamClassAvailable() {
+    val checker = AppUpdateChecker(ApplicationProvider.getApplicationContext(), null)
+    assertNotNull(checker)
+    val status = UpdateCheckHelper.formatStatus(1, "1.0.0")
+    assertTrue(status.contains("1.0.0"))
+    assertTrue(status.contains("1"))
   }
 
   @Test

@@ -3,48 +3,37 @@ package com.example.ui.state
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.BuildConfig
-import com.example.auth.AndroidAuthSessionStore
-import com.example.auth.AuthSessionStore
+import com.example.appupdatechecker.UpdateCheckHelper
 import com.github.angads25.filepicker.controller.StoragePathHelper
-import com.liskovsoft.appupdatechecker2.AppUpdateChecker
-import com.liskovsoft.mediaserviceinterfaces.ContentService
-import com.liskovsoft.mediaserviceinterfaces.data.AccountInfo
-import com.liskovsoft.mediaserviceinterfaces.data.AuthPollResult
-import com.liskovsoft.mediaserviceinterfaces.data.AuthSession
-import com.liskovsoft.mediaserviceinterfaces.data.FeedErrorKind
-import com.liskovsoft.mediaserviceinterfaces.data.FeedException
+import com.liskovsoft.mediaserviceinterfaces.SignInService
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences
-import com.liskovsoft.youtubeapi.service.YouTubeContentService
-import com.liskovsoft.youtubeapi.service.YouTubeMediaService
+import com.liskovsoft.youtubeapi.service.YouTubeMediaItemService
+import com.liskovsoft.youtubeapi.service.YouTubeServiceManager
 import io.github.aleixrodriala.newtube.services.downloads.OfflineDownloadManager
 import io.github.aleixrodriala.newtube.services.playback.PlaybackManager
 import io.github.aleixrodriala.newtube.services.remote.TvRemotePairingClient
+import io.reactivex.rxjava3.disposables.Disposable
+import io.reactivex.rxjava3.schedulers.Schedulers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class NewTubeViewModel(application: Application) : AndroidViewModel(application) {
   private val prefs = GlobalPreferences.instance(application)
-  private val mediaService = YouTubeMediaService.instance()
-  private val sessionStore: AuthSessionStore = AndroidAuthSessionStore(application)
+  private val serviceManager = YouTubeServiceManager.instance()
   private val tvPairingClient = TvRemotePairingClient()
-  val playbackManager = PlaybackManager(application, mediaService)
+  val playbackManager = PlaybackManager(application, serviceManager)
   private val downloadManager = OfflineDownloadManager(application)
-
-  private val oauthClientId: String = BuildConfig.YOUTUBE_OAUTH_CLIENT_ID.trim()
-  private val oauthClientSecret: String = BuildConfig.YOUTUBE_OAUTH_CLIENT_SECRET.trim()
 
   private var homeJob: Job? = null
   private var homeMoreJob: Job? = null
@@ -54,7 +43,11 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
   private var playlistsJob: Job? = null
   private var searchJob: Job? = null
   private var videoDetailJob: Job? = null
-  private var authJob: Job? = null
+  private var signInDisposable: Disposable? = null
+
+  private val accountChangeListener = SignInService.OnAccountChange { account ->
+    applyAccountState(account)
+  }
 
   private val _uiState = MutableStateFlow(
     NewTubeUiState(
@@ -72,50 +65,12 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
   val uiState: StateFlow<NewTubeUiState> = _uiState.asStateFlow()
 
   init {
-    (mediaService.contentService as? YouTubeContentService)?.apply {
-      setVisitorDataStore(
-        object : YouTubeContentService.VisitorDataStore {
-          override fun load(): String = prefs.getString(KEY_VISITOR_DATA, "")
-          override fun save(visitorData: String) = prefs.putString(KEY_VISITOR_DATA, visitorData)
-          override fun clear() = prefs.putString(KEY_VISITOR_DATA, "")
-        },
-      )
-      setAuthFailureListener(
-        object : ContentService.AuthFailureListener {
-          override fun onInsufficientScopes(endpoint: String, reason: String) {
-            handleReauthRequired(
-              rejectedScope = mediaService.signInService.grantedScope,
-              reason = reason.ifBlank {
-                "Google session does not have the required YouTube access permissions. Please reauthorize."
-              },
-            )
-          }
+    YouTubeMediaItemService.setSingleFlightEnabled(true)
+    YouTubeMediaItemService.setPreconnectMediaHost(true)
 
-          override fun onUnauthorized(endpoint: String, reason: String) {
-            handleReauthRequired(
-              rejectedScope = mediaService.signInService.grantedScope,
-              reason = "Your Google session expired and could not be refreshed. Please reauthorize.",
-            )
-          }
-        },
-      )
-      setTokenRefreshHandler {
-        val current = mediaService.signInService.currentSession ?: return@setTokenRefreshHandler null
-        if (current.isReauthRequired || current.isScopeExplicitlyInsufficient) {
-          return@setTokenRefreshHandler null
-        }
-        val refreshed = tryRefreshSession(current) ?: return@setTokenRefreshHandler null
-        if (refreshed.isReauthRequired || refreshed.isScopeExplicitlyInsufficient) {
-          handleReauthRequired(
-            rejectedScope = refreshed.grantedScope,
-            reason = "Refreshed token is missing required YouTube permissions. Please reauthorize.",
-          )
-          return@setTokenRefreshHandler null
-        }
-        mediaService.signInService.setSession(refreshed)
-        refreshed.accessToken.takeIf { it.isNotBlank() }
-      }
-    }
+    serviceManager.signInService.addOnAccountChange(accountChangeListener)
+    applyAccountState(serviceManager.signInService.selectedAccount, triggerHomeReload = false)
+
     playbackManager.connect()
     applyPlaybackSettings(_uiState.value.settings)
 
@@ -130,140 +85,29 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
       }
     }
 
-    restoreSavedSessionAndLoadHome()
+    refreshHomeFeed(allowConcurrentCancel = false)
   }
 
-  private fun handleReauthRequired(rejectedScope: String, reason: String) {
-    val existing = mediaService.signInService.currentSession
-    val preservedAccount = existing?.accountInfo ?: _uiState.value.account
-    val reauthSession = existing?.asReauthRequired(rejectedScope)
-      ?: preservedAccount?.let { AuthSession("", "", 0L, it, rejectedScope, true) }
-    if (reauthSession != null) {
-      mediaService.signInService.setSession(reauthSession)
-      runCatching { sessionStore.save(reauthSession) }
-    } else {
-      mediaService.signInService.signOut()
-      runCatching { sessionStore.clear() }
-    }
+  private fun applyAccountState(account: Account?, triggerHomeReload: Boolean = true) {
+    val active = account?.takeIf { !it.isEmpty }
     _uiState.update {
       it.copy(
-        account = preservedAccount,
-        authState = AuthUiState.ReauthorizationRequired(preservedAccount, reason),
-        homeNeedsReauth = true,
-        homeReauthReason = reason,
+        account = active,
+        authState = if (active != null) AuthUiState.Authorized(active) else AuthUiState.SignedOut,
+        homeNeedsReauth = false,
+        homeReauthReason = null,
+        subsFeed = if (active != null) it.subsFeed else FeedState.Idle,
+        watchLaterFeed = if (active != null) it.watchLaterFeed else FeedState.Idle,
+        playlistsFeed = if (active != null) it.playlistsFeed else FeedState.Idle,
       )
     }
-  }
-
-  private fun restoreSavedSessionAndLoadHome() {
-    viewModelScope.launch(Dispatchers.IO) {
-      val saved = runCatching { sessionStore.load() }.getOrNull()
-      if (saved != null) {
-        if (saved.isReauthRequired || saved.isScopeExplicitlyInsufficient) {
-          val reason = "Your Google session needs YouTube access permissions. Tap Reauthorize and approve YouTube access."
-          val marked = saved.asReauthRequired(saved.grantedScope)
-          mediaService.signInService.setSession(marked)
-          runCatching { sessionStore.save(marked) }
-          _uiState.update {
-            it.copy(
-              account = marked.accountInfo,
-              authState = AuthUiState.ReauthorizationRequired(marked.accountInfo, reason),
-              homeNeedsReauth = true,
-              homeReauthReason = reason,
-            )
-          }
-          Log.w(TAG, "Persisted Google session requires reauthorization (insufficient YouTube scope)")
-        } else {
-          val restored = ensureFreshSession(saved)
-          if (restored != null && !restored.isReauthRequired && !restored.isScopeExplicitlyInsufficient) {
-            mediaService.signInService.setSession(restored)
-            val account = restored.accountInfo ?: AccountInfo("", "Google Account", "", "")
-            _uiState.update {
-              it.copy(
-                account = account,
-                authState = AuthUiState.Authorized(account),
-                homeNeedsReauth = false,
-                homeReauthReason = null,
-              )
-            }
-            Log.i(TAG, "Restored persisted Google session (hasYouTubeScope=${AuthSession.hasYouTubeScope(restored.grantedScope)})")
-          } else if (restored != null && (restored.isReauthRequired || restored.isScopeExplicitlyInsufficient)) {
-            val reason = "Refreshed token is missing required YouTube permissions. Please reauthorize."
-            mediaService.signInService.setSession(restored)
-            runCatching { sessionStore.save(restored) }
-            _uiState.update {
-              it.copy(
-                account = restored.accountInfo,
-                authState = AuthUiState.ReauthorizationRequired(restored.accountInfo, reason),
-                homeNeedsReauth = true,
-                homeReauthReason = reason,
-              )
-            }
-          } else {
-            val preservedAccount = saved.accountInfo
-            if (preservedAccount != null) {
-              val expired = saved.asReauthRequired(saved.grantedScope)
-              mediaService.signInService.setSession(expired)
-              runCatching { sessionStore.save(expired) }
-              val reason = "Your Google session expired and could not be refreshed. Please reauthorize."
-              _uiState.update {
-                it.copy(
-                  account = preservedAccount,
-                  authState = AuthUiState.ReauthorizationRequired(preservedAccount, reason),
-                  homeNeedsReauth = true,
-                  homeReauthReason = reason,
-                )
-              }
-            } else {
-              sessionStore.clear()
-              mediaService.signInService.signOut()
-              _uiState.update {
-                it.copy(
-                  account = null,
-                  authState = AuthUiState.SignedOut,
-                  homeNeedsReauth = false,
-                  homeReauthReason = null,
-                )
-              }
-            }
-          }
-        }
+    if (triggerHomeReload) {
+      serviceManager.invalidateCache()
+      refreshHomeFeed()
+      if (_uiState.value.currentTab == NewTubeTab.SUBSCRIPTIONS && active != null) {
+        refreshCurrentLibraryFeed()
       }
-      refreshHomeFeed(allowConcurrentCancel = false)
     }
-  }
-
-  private fun ensureFreshSession(session: AuthSession): AuthSession? {
-    val now = System.currentTimeMillis()
-    if (!session.isExpired(now, TOKEN_REFRESH_SKEW_MS)) {
-      return session
-    }
-    return tryRefreshSession(session)
-  }
-
-  private fun tryRefreshSession(session: AuthSession): AuthSession? {
-    if (session.refreshToken.isBlank()) {
-      return null
-    }
-    val now = System.currentTimeMillis()
-    return runCatching {
-      val config = mediaService.constantsService.resolveOAuthConfig(oauthClientId, oauthClientSecret)
-      val refreshed = mediaService.signInService.refreshAccessToken(
-        config.clientId,
-        config.clientSecret,
-        session.refreshToken,
-        session.grantedScope,
-      )
-      val expiresAt = now + refreshed.expiresInSeconds * 1_000L
-      val updated = session.withRefreshedToken(
-        refreshed.accessToken,
-        refreshed.refreshToken,
-        expiresAt,
-        refreshed.scope,
-      )
-      sessionStore.save(updated)
-      updated
-    }.getOrNull()
   }
 
   fun selectTab(tab: NewTubeTab) {
@@ -323,10 +167,13 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(searchFeed = FeedState.Loading, isSearchOpen = true) }
     val hideShorts = _uiState.value.settings.hideShorts
     searchJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.search(query, hideShorts) }
+      val result = runCatching {
+        val groups = serviceManager.contentService.getSearch(query).orEmpty()
+        mergeMediaGroups(groups, defaultTitle = "Search", hideShorts = hideShorts)
+      }
       _uiState.update { state ->
         result.fold(
-          onSuccess = { group -> state.copy(searchFeed = group.toSuccessState()) },
+          onSuccess = { feed -> state.copy(searchFeed = feed) },
           onFailure = { err -> state.copy(searchFeed = err.toErrorState("Search request failed")) },
         )
       }
@@ -339,19 +186,39 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     homeMoreJob?.cancel()
     _uiState.update { it.copy(homeFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
-    val forceAnonymous = _uiState.value.homeNeedsReauth || mediaService.signInService.isReauthRequired
     homeJob = viewModelScope.launch(Dispatchers.IO) {
       val result = runCatching {
-        if (forceAnonymous) {
-          mediaService.contentService.getAnonymousHomeFeed(hideShorts)
+        val homeGroups = serviceManager.contentService.home.orEmpty()
+        val homeItems = homeGroups.flatMap { it.mediaItems.orEmpty() }
+        if (homeItems.isNotEmpty()) {
+          mergeMediaGroups(homeGroups, defaultTitle = "Home", hideShorts = hideShorts)
         } else {
-          mediaService.contentService.getHomeFeed(hideShorts)
+          val trendingGroups = runCatching {
+            serviceManager.contentService.trendingObserve.blockingFirst()
+          }.getOrDefault(emptyList())
+          if (trendingGroups.isNotEmpty()) {
+            mergeMediaGroups(trendingGroups, defaultTitle = "Trending", hideShorts = hideShorts)
+          } else {
+            mergeMediaGroups(homeGroups, defaultTitle = "Home", hideShorts = hideShorts)
+          }
         }
       }
       _uiState.update { state ->
         result.fold(
-          onSuccess = { group -> state.copy(homeFeed = group.toSuccessState()) },
-          onFailure = { err -> state.copy(homeFeed = err.toErrorState("Unable to load Home feed")) },
+          onSuccess = { feed -> state.copy(homeFeed = feed) },
+          onFailure = { err ->
+            val errState = err.toErrorState("Unable to load Home feed")
+            if (errState.requiresReauth) {
+              state.copy(
+                homeFeed = errState,
+                homeNeedsReauth = true,
+                homeReauthReason = errState.message,
+                authState = AuthUiState.ReauthorizationRequired(state.account, errState.message),
+              )
+            } else {
+              state.copy(homeFeed = errState)
+            }
+          },
         )
       }
     }
@@ -363,10 +230,13 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(homeFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
     homeJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.getAnonymousHomeFeed(hideShorts) }
+      val result = runCatching {
+        val trending = serviceManager.contentService.trendingObserve.blockingFirst()
+        mergeMediaGroups(trending, defaultTitle = "Trending", hideShorts = hideShorts)
+      }
       _uiState.update { state ->
         result.fold(
-          onSuccess = { group -> state.copy(homeFeed = group.toSuccessState()) },
+          onSuccess = { feed -> state.copy(homeFeed = feed) },
           onFailure = { err -> state.copy(homeFeed = err.toErrorState("Unable to load public Home feed")) },
         )
       }
@@ -375,25 +245,26 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun loadMoreHomeFeed() {
     val current = _uiState.value.homeFeed as? FeedState.Success ?: return
+    val group = current.sourceGroup ?: return
     if (!current.hasNextPage || current.isLoadingMore || homeMoreJob?.isActive == true) return
-    val nextKey = current.nextPageKey ?: return
     val hideShorts = _uiState.value.settings.hideShorts
     _uiState.update { state ->
       val feed = state.homeFeed as? FeedState.Success ?: return@update state
       state.copy(homeFeed = feed.copy(isLoadingMore = true))
     }
     homeMoreJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.continueGroup(current.sourceLabel, nextKey, hideShorts) }
+      val result = runCatching { serviceManager.contentService.continueGroup(group) }
       _uiState.update { state ->
         val feed = state.homeFeed as? FeedState.Success ?: return@update state
         result.fold(
           onSuccess = { page ->
-            val merged = mergeUnique(feed.items, page.items)
+            val nextItems = filterFeedItems(page?.mediaItems.orEmpty(), hideShorts)
             state.copy(
               homeFeed = feed.copy(
-                items = merged,
-                nextPageKey = page.nextPageKey,
+                items = mergeUnique(feed.items, nextItems),
+                nextPageKey = page?.nextPageKey,
                 isLoadingMore = false,
+                sourceGroup = page ?: feed.sourceGroup,
               ),
             )
           },
@@ -407,21 +278,15 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshSubscriptionsFeed() {
     if (_uiState.value.account == null) return
-    if (isAccountReauthBlocked()) {
-      _uiState.update {
-        it.copy(subsFeed = reauthRequiredFeedError("Subscriptions"))
-      }
-      return
-    }
     subsJob?.cancel()
     subsMoreJob?.cancel()
     _uiState.update { it.copy(subsFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
     subsJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.getSubscriptionsFeed(hideShorts) }
+      val result = runCatching { serviceManager.contentService.subscriptions }
       _uiState.update { state ->
         result.fold(
-          onSuccess = { group -> state.copy(subsFeed = group.toSuccessState()) },
+          onSuccess = { group -> state.copy(subsFeed = group.toSuccessState(hideShorts, "Subscriptions")) },
           onFailure = { err -> state.copy(subsFeed = err.toErrorState("Unable to load subscriptions")) },
         )
       }
@@ -430,24 +295,26 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun loadMoreSubscriptionsFeed() {
     val current = _uiState.value.subsFeed as? FeedState.Success ?: return
+    val group = current.sourceGroup ?: return
     if (!current.hasNextPage || current.isLoadingMore || subsMoreJob?.isActive == true) return
-    val nextKey = current.nextPageKey ?: return
     val hideShorts = _uiState.value.settings.hideShorts
     _uiState.update { state ->
       val feed = state.subsFeed as? FeedState.Success ?: return@update state
       state.copy(subsFeed = feed.copy(isLoadingMore = true))
     }
     subsMoreJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.continueGroup("Subscriptions", nextKey, hideShorts) }
+      val result = runCatching { serviceManager.contentService.continueGroup(group) }
       _uiState.update { state ->
         val feed = state.subsFeed as? FeedState.Success ?: return@update state
         result.fold(
           onSuccess = { page ->
+            val nextItems = filterFeedItems(page?.mediaItems.orEmpty(), hideShorts)
             state.copy(
               subsFeed = feed.copy(
-                items = mergeUnique(feed.items, page.items),
-                nextPageKey = page.nextPageKey,
+                items = mergeUnique(feed.items, nextItems),
+                nextPageKey = page?.nextPageKey,
                 isLoadingMore = false,
+                sourceGroup = page ?: feed.sourceGroup,
               ),
             )
           },
@@ -461,18 +328,21 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshWatchLaterFeed() {
     if (_uiState.value.account == null) return
-    if (isAccountReauthBlocked()) {
-      _uiState.update { it.copy(watchLaterFeed = reauthRequiredFeedError("Watch Later")) }
-      return
-    }
     watchLaterJob?.cancel()
     _uiState.update { it.copy(watchLaterFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
     watchLaterJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.getWatchLaterFeed(hideShorts) }
+      val result = runCatching {
+        val rows = serviceManager.contentService.playlistRowsObserve.blockingFirst()
+        val wl = rows.firstOrNull { group ->
+          val t = group?.title.orEmpty()
+          t.contains("watch later", ignoreCase = true)
+        } ?: rows.firstOrNull()
+        wl.toSuccessState(hideShorts, "Watch Later")
+      }
       _uiState.update { state ->
         result.fold(
-          onSuccess = { group -> state.copy(watchLaterFeed = group.toSuccessState()) },
+          onSuccess = { feed -> state.copy(watchLaterFeed = feed) },
           onFailure = { err -> state.copy(watchLaterFeed = err.toErrorState("Unable to load Watch Later")) },
         )
       }
@@ -481,42 +351,25 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun refreshPlaylistsFeed() {
     if (_uiState.value.account == null) return
-    if (isAccountReauthBlocked()) {
-      _uiState.update { it.copy(playlistsFeed = reauthRequiredFeedError("Playlists")) }
-      return
-    }
     playlistsJob?.cancel()
     _uiState.update { it.copy(playlistsFeed = FeedState.Loading) }
     val hideShorts = _uiState.value.settings.hideShorts
     playlistsJob = viewModelScope.launch(Dispatchers.IO) {
-      val result = runCatching { mediaService.contentService.getPlaylistsFeed(hideShorts) }
+      val result = runCatching {
+        val playlists = serviceManager.contentService.playlistsObserve.blockingFirst()
+        playlists.toSuccessState(hideShorts, "Playlists")
+      }
       _uiState.update { state ->
         result.fold(
-          onSuccess = { group -> state.copy(playlistsFeed = group.toSuccessState()) },
+          onSuccess = { feed -> state.copy(playlistsFeed = feed) },
           onFailure = { err -> state.copy(playlistsFeed = err.toErrorState("Unable to load Playlists")) },
         )
       }
     }
   }
 
-  private fun isAccountReauthBlocked(): Boolean {
-    return mediaService.signInService.isReauthRequired
-      || _uiState.value.authState is AuthUiState.ReauthorizationRequired
-      || mediaService.signInService.accessToken.isNullOrBlank()
-  }
-
-  private fun reauthRequiredFeedError(sectionName: String): FeedState.Error {
-    val reason = _uiState.value.homeReauthReason
-      ?: "YouTube access permissions are missing or expired. Reauthorize your Google account to load $sectionName."
-    return FeedState.Error(
-      message = reason,
-      kind = FeedErrorKind.AUTH,
-      httpStatusCode = 403,
-      requiresReauth = true,
-    )
-  }
-
   fun openVideo(item: MediaItem, queue: List<MediaItem> = listOf(item)) {
+    val videoId = item.videoId?.takeIf { it.isNotBlank() } ?: return
     val updatedHistory = WatchHistoryCodec.record(_uiState.value.historyItems, item)
     prefs.putString(KEY_WATCH_HISTORY, WatchHistoryCodec.encode(updatedHistory))
     videoDetailJob?.cancel()
@@ -534,23 +387,37 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     playbackManager.playItem(item, streamUrl = null, queue = queue, refreshEnhancements = true)
 
     videoDetailJob = viewModelScope.launch(Dispatchers.IO) {
-      val formatResult = runCatching { mediaService.mediaItemService.getFormatInfo(item.videoId) }
-      if (_uiState.value.playback.currentItem?.videoId == item.videoId) {
+      val formatResult = runCatching { serviceManager.mediaItemService.getFormatInfo(videoId) }
+      if (_uiState.value.playback.currentItem?.videoId == videoId) {
         formatResult.fold(
           onSuccess = { formatInfo ->
-            applyResolvedFormatInfo(
-              item = item,
-              formatInfo = formatInfo,
-              queue = queue,
-              audioOnly = _uiState.value.isAudioOnlyMode,
-              maxQuality = _uiState.value.settings.maxQualityHeight,
-              startPositionMs = 0L,
-            )
+            if (formatInfo == null) {
+              _uiState.update { current ->
+                if (current.playback.currentItem?.videoId == videoId) {
+                  current.copy(
+                    activeStreamUrl = null,
+                    activeFormatInfo = null,
+                    streamState = StreamResolutionState.Error("YouTube returned no stream info for this video"),
+                  )
+                } else {
+                  current
+                }
+              }
+            } else {
+              applyResolvedFormatInfo(
+                item = item,
+                formatInfo = formatInfo,
+                queue = queue,
+                audioOnly = _uiState.value.isAudioOnlyMode,
+                maxQuality = _uiState.value.settings.maxQualityHeight,
+                startPositionMs = 0L,
+              )
+            }
           },
           onFailure = { err ->
-            Log.e(TAG, "Stream resolution failed for ${item.videoId}: ${err.message}")
+            Log.e(TAG, "Stream resolution failed for $videoId: ${err.message}")
             _uiState.update { current ->
-              if (current.playback.currentItem?.videoId == item.videoId) {
+              if (current.playback.currentItem?.videoId == videoId) {
                 current.copy(
                   activeStreamUrl = null,
                   activeFormatInfo = null,
@@ -567,10 +434,10 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
       }
 
       if (_uiState.value.settings.rydEnabled) {
-        runCatching { mediaService.dislikeService.getDislikeData(item.videoId) }
+        runCatching { serviceManager.mediaItemService.getDislikeDataObserve(videoId).blockingFirst() }
           .onSuccess { dislikes ->
             _uiState.update { current ->
-              if (current.playback.currentItem?.videoId == item.videoId) {
+              if (current.playback.currentItem?.videoId == videoId) {
                 current.copy(activeDislikeData = dislikes)
               } else {
                 current
@@ -589,14 +456,15 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     maxQuality: Int,
     startPositionMs: Long,
   ) {
-    val status = formatInfo.playabilityStatus
-    if (!status.isPlayable) {
+    val videoId = item.videoId ?: return
+    val (playabilityKind, reason) = StreamSelector.classifyPlayability(formatInfo)
+    if (playabilityKind != PlayabilityKind.OK) {
       _uiState.update { current ->
-        if (current.playback.currentItem?.videoId == item.videoId) {
+        if (current.playback.currentItem?.videoId == videoId) {
           current.copy(
             activeStreamUrl = null,
             activeFormatInfo = formatInfo,
-            streamState = StreamResolutionState.Unavailable(status.kind, status.reason),
+            streamState = StreamResolutionState.Unavailable(playabilityKind, reason),
           )
         } else {
           current
@@ -605,57 +473,40 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
       return
     }
 
-    val selectedUrl = formatInfo.selectPlayableStreamUrl(maxQuality, audioOnly)
-    if (!selectedUrl.isNullOrBlank()) {
-      val qualityLabel = resolveQualityLabel(formatInfo, selectedUrl, audioOnly, maxQuality)
+    val selected = StreamSelector.selectBest(formatInfo, maxQuality, audioOnly)
+    if (selected != null) {
       _uiState.update { current ->
-        if (current.playback.currentItem?.videoId == item.videoId) {
+        if (current.playback.currentItem?.videoId == videoId) {
           current.copy(
-            activeStreamUrl = selectedUrl,
+            activeStreamUrl = selected.url,
             activeFormatInfo = formatInfo,
             isAudioOnlyMode = audioOnly,
             streamState = StreamResolutionState.Ready(
-              streamUrl = selectedUrl,
-              clientUsed = formatInfo.clientUsed,
-              qualityLabel = qualityLabel,
-              isAudioOnly = audioOnly,
+              streamUrl = selected.url,
+              clientUsed = selected.clientUsed,
+              qualityLabel = selected.qualityLabel,
+              isAudioOnly = selected.isAudioOnly,
             ),
           )
         } else {
           current
         }
       }
-      if (_uiState.value.playback.currentItem?.videoId == item.videoId) {
+      if (_uiState.value.playback.currentItem?.videoId == videoId) {
         withContext(Dispatchers.Main.immediate) {
           playbackManager.playItem(
             item = item,
-            streamUrl = selectedUrl,
+            streamUrl = selected.url,
             queue = queue,
             startPositionMs = startPositionMs,
             refreshEnhancements = false,
           )
         }
       }
-    } else if (formatInfo.hasCipheredOnlyFormats()) {
-      _uiState.update { current ->
-        if (current.playback.currentItem?.videoId == item.videoId) {
-          current.copy(
-            activeStreamUrl = null,
-            activeFormatInfo = formatInfo,
-            streamState = StreamResolutionState.CipherRequired(
-              cipherCount = formatInfo.cipheredFormatCount,
-              hasNParam = formatInfo.hasNParamInFormats(),
-              clientUsed = formatInfo.clientUsed,
-            ),
-          )
-        } else {
-          current
-        }
-      }
     } else {
-      val clientTag = formatInfo.clientUsed.takeIf { it.isNotBlank() } ?: "unknown client"
+      val clientTag = formatInfo.clientInfo?.clientName?.takeIf { it.isNotBlank() } ?: "InnerTube"
       _uiState.update { current ->
-        if (current.playback.currentItem?.videoId == item.videoId) {
+        if (current.playback.currentItem?.videoId == videoId) {
           current.copy(
             activeStreamUrl = null,
             activeFormatInfo = formatInfo,
@@ -667,22 +518,6 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
           current
         }
       }
-    }
-  }
-
-  private fun resolveQualityLabel(
-    formatInfo: MediaItemFormatInfo,
-    selectedUrl: String,
-    audioOnly: Boolean,
-    maxQuality: Int,
-  ): String {
-    if (audioOnly) return "Audio"
-    val matchingFormat = formatInfo.formats.firstOrNull { it.directUrl == selectedUrl }
-    return when {
-      matchingFormat != null && matchingFormat.height > 0 -> "${matchingFormat.height}p"
-      selectedUrl == formatInfo.hlsManifestUrl -> "HLS"
-      selectedUrl == formatInfo.dashManifestUrl -> "DASH"
-      else -> "${maxQuality}p"
     }
   }
 
@@ -736,6 +571,7 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   fun enqueueOfflineDownload(audioOnly: Boolean) {
     val item = _uiState.value.playback.currentItem ?: return
+    val videoId = item.videoId ?: return
     val streamUrl = _uiState.value.activeStreamUrl
     if (streamUrl.isNullOrBlank()) {
       postMessage("No direct stream URL available to download yet")
@@ -743,9 +579,9 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     }
     val quality = if (audioOnly) "audio" else "${_uiState.value.settings.maxQualityHeight}p"
     downloadManager.enqueue(
-      videoId = item.videoId,
+      videoId = videoId,
       title = _uiState.value.playback.displayTitle,
-      author = item.author,
+      author = item.author.orEmpty(),
       streamUrl = streamUrl,
       qualityLabel = quality,
       isAudioOnly = audioOnly,
@@ -807,156 +643,44 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   /**
-   * Starts Google OAuth 2.0 Device Authorization Flow using build-time configured credentials.
-   * Never prompts end users for OAuth Client IDs and never invents fake credentials.
+   * Starts Google OAuth 2.0 Device Authorization Flow directly via upstream MediaServiceCore
+   * SignInService.signInObserve(), matching NewTube's reference device-code sign-in architecture.
    */
   fun startGoogleSignIn() {
-    authJob?.cancel()
-    _uiState.update { it.copy(authState = AuthUiState.FetchingConfig) }
-    authJob = viewModelScope.launch(Dispatchers.IO) {
-      val config = runCatching {
-        mediaService.constantsService.resolveOAuthConfig(oauthClientId, oauthClientSecret)
-      }.getOrElse { err ->
-        _uiState.update {
-          it.copy(
-            authState = AuthUiState.ConfigurationError(
-              err.localizedMessage ?: "Unable to load OAuth configuration",
-            ),
-          )
-        }
-        return@launch
-      }
-
-      _uiState.update { it.copy(authState = AuthUiState.RequestingDeviceCode) }
-      val codeResult = runCatching { mediaService.signInService.requestDeviceCode(config.clientId) }
-      val deviceCode = codeResult.getOrElse { err ->
-        _uiState.update {
-          it.copy(authState = AuthUiState.Failed(err.localizedMessage ?: "Failed to request device code"))
-        }
-        return@launch
-      }
-
-      if (deviceCode.userCode.isBlank() || deviceCode.verificationUrl.isBlank() || deviceCode.deviceCode.isBlank()) {
-        _uiState.update { it.copy(authState = AuthUiState.Failed("Incomplete device-code response from Google")) }
-        return@launch
-      }
-
-      val expiresAtMs = System.currentTimeMillis() + deviceCode.expiresInSeconds.coerceAtLeast(60) * 1_000L
-      var pollIntervalMs = deviceCode.intervalSeconds.coerceAtLeast(5) * 1_000L
-      var nextPollAtMs = System.currentTimeMillis() + pollIntervalMs
-
-      while (isActive) {
-        val now = System.currentTimeMillis()
-        val remaining = ((expiresAtMs - now) / 1_000L).toInt().coerceAtLeast(0)
-        if (remaining <= 0) {
-          _uiState.update { it.copy(authState = AuthUiState.CodeExpired) }
-          return@launch
-        }
-        _uiState.update {
-          it.copy(
-            authState = AuthUiState.DeviceCodeReady(
-              userCode = deviceCode.userCode,
-              verificationUrl = deviceCode.verificationUrl,
-              remainingSeconds = remaining,
-              isWaiting = true,
-            ),
-          )
-        }
-
-        if (now >= nextPollAtMs) {
-          val poll = runCatching {
-            mediaService.signInService.pollForToken(config.clientId, config.clientSecret, deviceCode.deviceCode)
-          }.getOrElse { err ->
-            Log.w(TAG, "OAuth poll transient failure: ${err.message}")
-            nextPollAtMs = System.currentTimeMillis() + pollIntervalMs
-            delay(1_000L)
-            continue
-          }
-
-          when (poll.status) {
-            AuthPollResult.Status.SUCCESS -> {
-              val tokens = poll.tokenResponse ?: run {
-                _uiState.update { it.copy(authState = AuthUiState.Failed("Missing token response")) }
-                return@launch
-              }
-              val account = runCatching {
-                mediaService.signInService.fetchAccountInfo(tokens.accessToken)
-              }.getOrElse {
-                _uiState.value.account ?: AccountInfo("", "Google Account", "", "")
-              }
-              val grantedScope = tokens.scope.trim()
-              if (AuthSession.isScopeExplicitlyInsufficient(grantedScope)) {
-                val reason = "Google did not grant YouTube access permissions. Tap Reauthorize and check the YouTube access permission on Google's consent screen."
-                val marker = AuthSession("", "", 0L, account, grantedScope, true)
-                sessionStore.save(marker)
-                mediaService.signInService.setSession(marker)
-                (mediaService.contentService as? YouTubeContentService)?.invalidateHomeCache()
-                _uiState.update {
-                  it.copy(
-                    account = account,
-                    authState = AuthUiState.ReauthorizationRequired(account, reason),
-                    homeNeedsReauth = true,
-                    homeReauthReason = reason,
-                    subsFeed = reauthRequiredFeedError("Subscriptions"),
-                    watchLaterFeed = FeedState.Idle,
-                    playlistsFeed = FeedState.Idle,
-                  )
-                }
-                Log.w(TAG, "OAuth token issued without YouTube scope; prompting reauthorization")
-                loadAnonymousHomeFeed()
-                return@launch
-              }
-
-              val session = AuthSession(
-                tokens.accessToken,
-                tokens.refreshToken,
-                System.currentTimeMillis() + tokens.expiresInSeconds * 1_000L,
-                account,
-                grantedScope,
-                false,
+    signInDisposable?.dispose()
+    _uiState.update { it.copy(authState = AuthUiState.RequestingDeviceCode) }
+    signInDisposable = serviceManager.signInService.signInObserve()
+      .subscribeOn(Schedulers.io())
+      .subscribe(
+        { userCode ->
+          if (!userCode.isNullOrBlank()) {
+            _uiState.update {
+              it.copy(
+                authState = AuthUiState.DeviceCodeReady(
+                  userCode = userCode,
+                  verificationUrl = GOOGLE_ACTIVATE_URL,
+                  remainingSeconds = 1800,
+                  isWaiting = true,
+                ),
               )
-              sessionStore.save(session)
-              mediaService.signInService.setSession(session)
-              (mediaService.contentService as? YouTubeContentService)?.invalidateHomeCache()
-              _uiState.update {
-                it.copy(
-                  account = account,
-                  authState = AuthUiState.Authorized(account),
-                  homeNeedsReauth = false,
-                  homeReauthReason = null,
-                  subsFeed = FeedState.Idle,
-                  watchLaterFeed = FeedState.Idle,
-                  playlistsFeed = FeedState.Idle,
-                )
-              }
-              refreshHomeFeed()
-              refreshSubscriptionsFeed()
-              return@launch
-            }
-            AuthPollResult.Status.PENDING -> {
-              nextPollAtMs = System.currentTimeMillis() + pollIntervalMs
-            }
-            AuthPollResult.Status.SLOW_DOWN -> {
-              pollIntervalMs += SLOW_DOWN_INCREMENT_MS
-              nextPollAtMs = System.currentTimeMillis() + pollIntervalMs
-            }
-            AuthPollResult.Status.ACCESS_DENIED -> {
-              _uiState.update { it.copy(authState = AuthUiState.AccessDenied(poll.errorMessage)) }
-              return@launch
-            }
-            AuthPollResult.Status.EXPIRED_TOKEN -> {
-              _uiState.update { it.copy(authState = AuthUiState.CodeExpired) }
-              return@launch
-            }
-            AuthPollResult.Status.ERROR -> {
-              _uiState.update { it.copy(authState = AuthUiState.Failed(poll.errorMessage)) }
-              return@launch
             }
           }
-        }
-        delay(1_000L)
-      }
-    }
+        },
+        { err ->
+          Log.e(TAG, "Device code sign-in error: ${err.message}")
+          _uiState.update {
+            it.copy(
+              authState = AuthUiState.Failed(
+                err.localizedMessage?.takeIf { m -> m.isNotBlank() } ?: "Google sign-in failed",
+              ),
+            )
+          }
+        },
+        {
+          val account = serviceManager.signInService.selectedAccount
+          applyAccountState(account)
+        },
+      )
   }
 
   fun startReauthorization() {
@@ -964,45 +688,31 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun cancelGoogleSignIn() {
-    authJob?.cancel()
-    _uiState.update { state ->
-      val nextAuth = when {
-        mediaService.signInService.isReauthRequired || state.homeNeedsReauth ->
-          AuthUiState.ReauthorizationRequired(
-            state.account,
-            state.homeReauthReason
-              ?: "YouTube access permissions are missing or expired. Please reauthorize.",
-          )
-        state.account != null -> AuthUiState.Authorized(state.account)
-        else -> AuthUiState.SignedOut
-      }
-      state.copy(authState = nextAuth)
+    signInDisposable?.dispose()
+    signInDisposable = null
+    val active = serviceManager.signInService.selectedAccount?.takeIf { !it.isEmpty }
+    _uiState.update {
+      it.copy(
+        authState = if (active != null) AuthUiState.Authorized(active) else AuthUiState.SignedOut,
+      )
     }
   }
 
   fun signOut() {
-    authJob?.cancel()
+    signInDisposable?.dispose()
+    signInDisposable = null
     subsJob?.cancel()
     subsMoreJob?.cancel()
     watchLaterJob?.cancel()
     playlistsJob?.cancel()
     _uiState.update { it.copy(authState = AuthUiState.SigningOut) }
     viewModelScope.launch(Dispatchers.IO) {
-      sessionStore.clear()
-      mediaService.signInService.signOut()
-      (mediaService.contentService as? YouTubeContentService)?.invalidateHomeCache()
-      _uiState.update {
-        it.copy(
-          account = null,
-          authState = AuthUiState.SignedOut,
-          homeNeedsReauth = false,
-          homeReauthReason = null,
-          subsFeed = FeedState.Idle,
-          watchLaterFeed = FeedState.Idle,
-          playlistsFeed = FeedState.Idle,
-        )
+      val current = serviceManager.signInService.selectedAccount
+      if (current != null) {
+        serviceManager.signInService.removeAccount(current)
       }
-      refreshHomeFeed()
+      serviceManager.invalidateCache()
+      applyAccountState(serviceManager.signInService.selectedAccount, triggerHomeReload = true)
     }
   }
 
@@ -1031,16 +741,8 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun checkForUpdates(currentCode: Int, currentName: String) {
-    val checker = AppUpdateChecker(currentCode, currentName)
-    val info = checker.evaluateRelease(currentCode, currentName, "", "")
     _uiState.update {
-      it.copy(
-        updateStatusMessage = if (info.isUpdateAvailable) {
-          "Update available: ${info.versionName}"
-        } else {
-          "Version $currentName is up to date"
-        },
-      )
+      it.copy(updateStatusMessage = UpdateCheckHelper.formatStatus(currentCode, currentName))
     }
   }
 
@@ -1058,27 +760,58 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     playbackManager.setQualityHeight(settings.maxQualityHeight)
   }
 
-  private fun MediaGroup.toSuccessState(): FeedState.Success = FeedState.Success(
-    items = items.distinctBy { it.videoId },
-    nextPageKey = nextPageKey,
-    isLoadingMore = false,
-    sourceLabel = title,
-  )
+  private fun filterFeedItems(items: List<MediaItem>, hideShorts: Boolean): List<MediaItem> {
+    return items
+      .filter { item ->
+        val vid = item.videoId
+        !vid.isNullOrBlank() && (!hideShorts || !item.isShorts)
+      }
+      .distinctBy { it.videoId }
+  }
+
+  private fun MediaGroup?.toSuccessState(hideShorts: Boolean, defaultTitle: String): FeedState.Success {
+    val raw = this?.mediaItems.orEmpty()
+    val filtered = filterFeedItems(raw, hideShorts)
+    return FeedState.Success(
+      items = filtered,
+      nextPageKey = this?.nextPageKey,
+      isLoadingMore = false,
+      sourceLabel = this?.title?.takeIf { it.isNotBlank() } ?: defaultTitle,
+      sourceGroup = this,
+    )
+  }
+
+  private fun mergeMediaGroups(
+    groups: List<MediaGroup>,
+    defaultTitle: String,
+    hideShorts: Boolean,
+  ): FeedState.Success {
+    val firstNonEmpty = groups.firstOrNull { !it.mediaItems.isNullOrEmpty() } ?: groups.firstOrNull()
+    val allItems = filterFeedItems(groups.flatMap { it.mediaItems.orEmpty() }, hideShorts)
+    return FeedState.Success(
+      items = allItems,
+      nextPageKey = firstNonEmpty?.nextPageKey,
+      isLoadingMore = false,
+      sourceLabel = firstNonEmpty?.title?.takeIf { it.isNotBlank() } ?: defaultTitle,
+      sourceGroup = firstNonEmpty,
+    )
+  }
 
   private fun Throwable.toErrorState(fallback: String): FeedState.Error {
-    return if (this is FeedException) {
-      FeedState.Error(
-        message = message?.takeIf { it.isNotBlank() } ?: fallback,
-        kind = kind,
-        httpStatusCode = httpStatusCode,
-        requiresReauth = isInsufficientScope() || (kind == FeedErrorKind.AUTH && httpStatusCode == 401),
-      )
-    } else {
-      FeedState.Error(
-        message = localizedMessage?.takeIf { it.isNotBlank() } ?: fallback,
-        kind = FeedErrorKind.UNKNOWN,
-      )
+    val kind = classifyFeedError()
+    val msg = localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+    val lower = msg.lowercase()
+    val statusCode = when {
+      lower.contains("403") -> 403
+      lower.contains("401") -> 401
+      else -> 0
     }
+    return FeedState.Error(
+      message = msg,
+      kind = kind,
+      httpStatusCode = statusCode,
+      requiresReauth = kind == FeedErrorKind.AUTH,
+    )
   }
 
   private fun mergeUnique(existing: List<MediaItem>, added: List<MediaItem>): List<MediaItem> {
@@ -1086,10 +819,12 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     val seen = HashSet<String>(existing.size + added.size)
     val merged = ArrayList<MediaItem>(existing.size + added.size)
     for (item in existing) {
-      if (seen.add(item.videoId)) merged.add(item)
+      val vid = item.videoId ?: continue
+      if (seen.add(vid)) merged.add(item)
     }
     for (item in added) {
-      if (seen.add(item.videoId)) merged.add(item)
+      val vid = item.videoId ?: continue
+      if (seen.add(vid)) merged.add(item)
     }
     return merged
   }
@@ -1103,7 +838,7 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
     playlistsJob?.cancel()
     searchJob?.cancel()
     videoDetailJob?.cancel()
-    authJob?.cancel()
+    signInDisposable?.dispose()
     playbackManager.release()
     downloadManager.release()
     super.onCleared()
@@ -1111,10 +846,8 @@ class NewTubeViewModel(application: Application) : AndroidViewModel(application)
 
   companion object {
     private const val TAG = "NewTubeViewModel"
-    private const val TOKEN_REFRESH_SKEW_MS = 60_000L
-    private const val SLOW_DOWN_INCREMENT_MS = 5_000L
+    private const val GOOGLE_ACTIVATE_URL = "https://yt.be/activate"
     private const val KEY_WATCH_HISTORY = "watch_history_json"
-    private const val KEY_VISITOR_DATA = "anonymous_visitor_data"
     private const val KEY_HIDE_SHORTS = "hide_shorts"
     private const val KEY_SPONSORBLOCK = "sponsorblock_enabled"
     private const val KEY_DEARROW = "dearrow_enabled"

@@ -3,16 +3,13 @@ package com.example.ui
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.eclipsesource.v8.ModuleInfo as J2V8ModuleInfo
+import com.example.ui.state.FormatHelpers
 import com.github.angads25.filepicker.controller.StoragePathHelper
 import com.github.angads25.filepicker.model.ModuleInfo as FilePickerModuleInfo
 import com.github.vkay94.dtpv.DoubleTapConfig
 import com.github.vkay94.dtpv.DoubleTapGestureState
 import com.github.vkay94.dtpv.ModuleInfo as DtpvModuleInfo
-import com.liskovsoft.appupdatechecker2.AppUpdateChecker
-import com.liskovsoft.appupdatechecker2.ModuleInfo as UpdaterModuleInfo
-import com.liskovsoft.sharedutils.ModuleInfo as SharedUtilsModuleInfo
-import com.liskovsoft.sharedutils.helpers.Helpers
+import com.liskovsoft.youtubeapi.service.YouTubeServiceManager
 import com.r0adkll.slidr.SlidrDismissCalculator
 import com.r0adkll.slidr.model.ModuleInfo as SlidrModuleInfo
 import com.r0adkll.slidr.model.SlidrConfig
@@ -82,10 +79,12 @@ class FoundationViewModel : ViewModel() {
     _uiState.update { it.copy(isRunningChecks = true) }
 
     viewModelScope.launch(Dispatchers.Default) {
-      val durationOk = Helpers.formatDurationMs(3_723_000L) == "1:02:03"
-      val idOk = Helpers.sanitizeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
-      val updater = AppUpdateChecker(1, "1.0")
-      val updateInfo = updater.evaluateRelease(2, "1.1.0", "Part 2", "https://example.invalid")
+      val durationOk = FormatHelpers.formatDurationMs(3_723_000L) == "1:02:03"
+      val idOk = FormatHelpers.sanitizeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+      val serviceManager = runCatching { YouTubeServiceManager.instance() }.getOrNull()
+      val coreOk = serviceManager?.contentService != null &&
+        serviceManager.mediaItemService != null &&
+        serviceManager.signInService != null
       val sizeOk = StoragePathHelper.formatBytes(1_572_864L) == "1.5 MB"
       val slideOk = SlidrDismissCalculator.shouldDismiss(450f, 1000f, 0f, SlidrConfig())
       val videoBest = SabrFormatSelector.selectBestVideo(sampleFormats, 720)
@@ -94,16 +93,16 @@ class FoundationViewModel : ViewModel() {
 
       val results = listOf(
         DiagnosticCheck(
-          id = "sharedutils_helpers",
-          label = ":sharedutils Helpers",
-          detail = "Duration=${Helpers.formatDurationMs(3_723_000L)} | ID parsed=$idOk",
+          id = "format_helpers",
+          label = "FormatHelpers",
+          detail = "Duration=${FormatHelpers.formatDurationMs(3_723_000L)} | ID parsed=$idOk",
           passed = durationOk && idOk,
         ),
         DiagnosticCheck(
-          id = "appupdatechecker2",
-          label = ":appupdatechecker2 SemVer",
-          detail = "1.0 -> ${updateInfo.versionName} updateAvailable=${updateInfo.isUpdateAvailable}",
-          passed = updateInfo.isUpdateAvailable,
+          id = "mediaservicecore_engine",
+          label = ":youtubeapi ServiceManager",
+          detail = "SignIn/Content/MediaItem initialized=$coreOk",
+          passed = coreOk,
         ),
         DiagnosticCheck(
           id = "filepicker_storage",
@@ -156,19 +155,19 @@ class FoundationViewModel : ViewModel() {
 
   private fun loadModuleDescriptors(): List<ModuleDescriptor> = listOf(
     ModuleDescriptor(
-      name = SharedUtilsModuleInfo.MODULE_NAME,
-      packageName = SharedUtilsModuleInfo.PACKAGE_NAME,
-      role = SharedUtilsModuleInfo.ROLE,
+      name = "SharedUtils",
+      packageName = "com.liskovsoft.sharedutils",
+      role = "Upstream preferences, logging, Rx helpers, and HTTP stack",
     ),
     ModuleDescriptor(
-      name = UpdaterModuleInfo.MODULE_NAME,
-      packageName = UpdaterModuleInfo.PACKAGE_NAME,
-      role = UpdaterModuleInfo.ROLE,
+      name = "MediaServiceCore",
+      packageName = "com.liskovsoft.youtubeapi",
+      role = "Upstream InnerTube, OAuth, SponsorBlock, DeArrow, RYD & nsigsolver",
     ),
     ModuleDescriptor(
-      name = J2V8ModuleInfo.MODULE_NAME,
-      packageName = J2V8ModuleInfo.PACKAGE_NAME,
-      role = J2V8ModuleInfo.ROLE,
+      name = "J2V8",
+      packageName = "com.eclipsesource.v8",
+      role = "Native V8 runtime for signature deciphering & PO token generation",
     ),
     ModuleDescriptor(
       name = FilePickerModuleInfo.MODULE_NAME,

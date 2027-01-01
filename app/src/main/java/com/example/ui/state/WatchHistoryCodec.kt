@@ -13,15 +13,15 @@ object WatchHistoryCodec {
   fun encode(items: List<MediaItem>): String {
     val array = JSONArray()
     items.take(MAX_HISTORY_ITEMS).forEach { item ->
+      val videoId = item.videoId ?: return@forEach
       val obj = JSONObject().apply {
-        put("videoId", item.videoId)
-        put("title", item.title)
-        put("author", item.author)
-        put("channelId", item.channelId)
-        put("thumbnailUrl", item.thumbnailUrl)
+        put("videoId", videoId)
+        put("title", item.title.orEmpty())
+        put("author", item.author.orEmpty())
+        put("channelId", item.channelId.orEmpty())
+        put("thumbnailUrl", item.displayThumbnailUrl)
         put("durationMs", item.durationMs)
-        put("viewCount", item.viewCount)
-        put("publishedText", item.publishedText)
+        put("publishedText", item.displayPublishedText)
         put("type", item.type)
         put("isLive", item.isLive)
       }
@@ -40,17 +40,16 @@ object WatchHistoryCodec {
         val videoId = obj.optString("videoId", "")
         if (videoId.isEmpty()) continue
         out.add(
-          MediaItem(
-            videoId,
-            obj.optString("title", ""),
-            obj.optString("author", ""),
-            obj.optString("channelId", ""),
-            obj.optString("thumbnailUrl", ""),
-            obj.optLong("durationMs", 0L),
-            obj.optLong("viewCount", 0L),
-            obj.optString("publishedText", ""),
-            obj.optInt("type", MediaItem.TYPE_VIDEO),
-            obj.optBoolean("isLive", false),
+          LocalMediaItem(
+            mVideoId = videoId,
+            mTitle = obj.optString("title", ""),
+            mAuthor = obj.optString("author", ""),
+            mChannelId = obj.optString("channelId", ""),
+            mThumbnailUrl = obj.optString("thumbnailUrl", ""),
+            mDurationMs = obj.optLong("durationMs", 0L),
+            mPublishedText = obj.optString("publishedText", ""),
+            mType = obj.optInt("type", MediaItem.TYPE_VIDEO),
+            mIsLive = obj.optBoolean("isLive", false),
           ),
         )
       }
@@ -59,8 +58,9 @@ object WatchHistoryCodec {
   }
 
   fun record(existing: List<MediaItem>, item: MediaItem): List<MediaItem> {
-    if (item.videoId.isBlank()) return existing
-    return (listOf(item) + existing.filterNot { it.videoId == item.videoId })
+    val vid = item.videoId ?: return existing
+    if (vid.isBlank()) return existing
+    return (listOf(item) + existing.filterNot { it.videoId == vid })
       .take(MAX_HISTORY_ITEMS)
   }
 }

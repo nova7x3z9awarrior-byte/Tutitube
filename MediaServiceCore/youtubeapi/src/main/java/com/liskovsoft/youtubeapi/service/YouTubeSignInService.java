@@ -1,316 +1,344 @@
 package com.liskovsoft.youtubeapi.service;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import android.content.Context;
 import com.liskovsoft.mediaserviceinterfaces.SignInService;
-import com.liskovsoft.mediaserviceinterfaces.data.AccountInfo;
-import com.liskovsoft.mediaserviceinterfaces.data.AuthPollResult;
-import com.liskovsoft.mediaserviceinterfaces.data.AuthSession;
-import com.liskovsoft.mediaserviceinterfaces.data.DeviceCodeResponse;
-import com.liskovsoft.mediaserviceinterfaces.data.FeedErrorKind;
-import com.liskovsoft.mediaserviceinterfaces.data.FeedException;
-import com.liskovsoft.mediaserviceinterfaces.data.TokenResponse;
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.sharedutils.helpers.Helpers;
-import com.liskovsoft.youtubeapi.common.helpers.ServiceHttpClient;
-import com.liskovsoft.youtubeapi.service.internal.InnerTubeConfig;
+import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
+import com.liskovsoft.sharedutils.prefs.SharedPreferencesBase;
+import com.liskovsoft.youtubeapi.auth.V2.AuthService;
+import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
+import com.liskovsoft.googlecommon.service.oauth.YouTubeAccount;
+import com.liskovsoft.youtubeapi.service.internal.YouTubeAccountManager;
+import io.reactivex.rxjava3.core.Observable;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import java.io.IOException;
-import java.net.URLEncoder;
-import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
-/**
- * OAuth 2.0 Device Authorization Grant service (RFC 8628 / Google OAuth 2.0).
- * Does not hardcode client IDs, client secrets, or mock tokens.
- * Never logs tokens or client secrets.
- */
-public final class YouTubeSignInService implements SignInService {
-    private static final String GRANT_TYPE_DEVICE = "urn:ietf:params:oauth:grant-type:device_code";
-    private static final String GRANT_TYPE_REFRESH = "refresh_token";
+public class YouTubeSignInService implements SignInService {
+    private static final String TAG = YouTubeSignInService.class.getSimpleName();
+    private static final long TOKEN_REFRESH_PERIOD_MS = 60 * 60 * 1_000; // NOTE: auth token max lifetime is 60 min
+    private static final String AUTH_CACHE_DELIM = "|-|";
+    private static YouTubeSignInService sInstance;
+    private final YouTubeAccountManager mAccountManager;
+    private String mCachedAuthorizationHeader;
+    private long mCacheUpdateTime;
+    private AuthTokenCache mAuthTokenCache;
 
-    private final ServiceHttpClient mHttpClient;
-    private volatile AuthSession mCurrentSession;
-    private volatile SessionListener mSessionListener;
+    /**
+     * Own tiny pref file for the short-lived access header. The refresh token is already
+     * persisted in the account store, so keeping the (shorter-lived) access header at rest
+     * adds no new secret class — and saves a full OAuth round trip on every process start
+     * while the token is still inside its lifetime.
+     */
+    private static class AuthTokenCache extends SharedPreferencesBase {
+        private static final String PREF_NAME = AuthTokenCache.class.getSimpleName();
+        private static final String AUTH_TOKEN_CACHE = "auth_token_cache";
 
-    public YouTubeSignInService(ServiceHttpClient httpClient) {
-        mHttpClient = httpClient;
-    }
-
-    @Override
-    public boolean isSignedIn() {
-        AuthSession session = mCurrentSession;
-        return session != null
-                && !session.isReauthRequired()
-                && !session.getAccessToken().isEmpty()
-                && !session.isScopeExplicitlyInsufficient();
-    }
-
-    @Override
-    public AccountInfo getSelectedAccount() {
-        AuthSession session = mCurrentSession;
-        return session != null ? session.getAccountInfo() : null;
-    }
-
-    @Override
-    public AuthSession getCurrentSession() {
-        return mCurrentSession;
-    }
-
-    @Override
-    public String getAccessToken() {
-        AuthSession session = mCurrentSession;
-        if (session == null
-                || session.isReauthRequired()
-                || session.getAccessToken().isEmpty()
-                || session.isScopeExplicitlyInsufficient()) {
-            return null;
+        public AuthTokenCache(Context context) {
+            super(context, PREF_NAME, true);
         }
-        return session.getAccessToken();
+
+        public String getData() {
+            return getString(AUTH_TOKEN_CACHE, null);
+        }
+
+        public void setData(String data) {
+            putString(AUTH_TOKEN_CACHE, data);
+        }
+    }
+
+    private YouTubeSignInService() {
+        mAccountManager = YouTubeAccountManager.instance(this);
+
+        GlobalPreferences.setOnInit(() -> {
+            mAccountManager.init();
+            try {
+                updateAuthHeadersIfNeeded();
+            } catch (Exception e) {
+                // Host not found
+                e.printStackTrace();
+            }
+        });
+    }
+
+    public static YouTubeSignInService instance() {
+        if (sInstance == null) {
+            sInstance = new YouTubeSignInService();
+        }
+
+        return sInstance;
     }
 
     @Override
-    public String getGrantedScope() {
-        AuthSession session = mCurrentSession;
-        return session != null ? session.getGrantedScope() : "";
+    public Observable<String> signInObserve() {
+        return mAccountManager.signInObserve();
     }
 
-    @Override
-    public boolean hasRequiredYouTubeScope() {
-        AuthSession session = mCurrentSession;
-        return session != null
-                && !session.isReauthRequired()
-                && !session.isScopeExplicitlyInsufficient();
+    public void checkAuth() {
+        updateAuthHeadersIfNeeded();
     }
 
-    @Override
-    public boolean isReauthRequired() {
-        AuthSession session = mCurrentSession;
-        return session != null && (session.isReauthRequired() || session.isScopeExplicitlyInsufficient());
-    }
-
-    @Override
-    public void markReauthorizationRequired(String rejectedScope) {
-        AuthSession session = mCurrentSession;
-        if (session == null) {
+    private synchronized void updateAuthHeadersIfNeeded() {
+        if (mCachedAuthorizationHeader != null && Helpers.equals(mCachedAuthorizationHeader, RetrofitOkHttpHelper.getAuthHeaders().get("Authorization"))
+                && System.currentTimeMillis() - mCacheUpdateTime < TOKEN_REFRESH_PERIOD_MS) {
             return;
         }
-        AuthSession updated = session.asReauthRequired(rejectedScope);
-        mCurrentSession = updated;
-        notifyListener(updated);
+
+        if (restorePersistedAuthHeader()) {
+            // The persisted header is still inside its lifetime — the feed can fire now.
+            startStorageSyncAsync();
+            return;
+        }
+
+        updateAuthHeaders();
+
+        mCacheUpdateTime = System.currentTimeMillis();
+
+        persistAuthHeader();
     }
 
-    @Override
-    public void setSession(AuthSession session) {
-        mCurrentSession = session;
-        notifyListener(session);
+    private void updateAuthHeaders() {
+        Account account = mAccountManager.getSelectedAccount();
+        String refreshToken = account != null ? ((YouTubeAccount) account).getRefreshToken() : null;
+        // get or create authorization on fly
+        mCachedAuthorizationHeader = createAuthorizationHeader(refreshToken);
+        syncWithRetrofit();
+        // Avatar/name/email sync is drawer cosmetics — it must not keep the auth monitor held
+        // (the first feed's checkAuth blocks on it) for its own accounts_list round trip.
+        startStorageSyncAsync();
     }
 
-    @Override
-    public void setSessionListener(SessionListener listener) {
-        mSessionListener = listener;
-    }
-
-    @Override
-    public DeviceCodeResponse requestDeviceCode(String clientId) throws IOException {
-        if (Helpers.isNullOrBlank(clientId)) {
-            throw new FeedException(FeedErrorKind.AUTH, 0, "OAuth client ID is not configured");
-        }
-        String form = "client_id=" + URLEncoder.encode(clientId.trim(), "UTF-8")
-                + "&scope=" + URLEncoder.encode(InnerTubeConfig.OAUTH_SCOPES, "UTF-8");
-        ServiceHttpClient.Response response = mHttpClient.postForm(InnerTubeConfig.OAUTH_DEVICE_CODE_URL, form);
-        if (!response.isSuccessful()) {
-            String desc = extractOAuthErrorDescription(response.body);
-            throw new FeedException(
-                    FeedErrorKind.AUTH,
-                    response.code,
-                    desc.isEmpty() ? "OAuth device-code HTTP " + response.code : desc
-            );
-        }
-        return parseDeviceCode(response.body);
-    }
-
-    @Override
-    public AuthPollResult pollForToken(String clientId, String clientSecret, String deviceCode) throws IOException {
-        if (Helpers.isNullOrBlank(clientId) || Helpers.isNullOrBlank(deviceCode)) {
-            return AuthPollResult.error("invalid_request", "Missing OAuth client ID or device code");
-        }
-        StringBuilder form = new StringBuilder();
-        form.append("client_id=").append(URLEncoder.encode(clientId.trim(), "UTF-8"));
-        if (!Helpers.isNullOrBlank(clientSecret)) {
-            form.append("&client_secret=").append(URLEncoder.encode(clientSecret.trim(), "UTF-8"));
-        }
-        form.append("&device_code=").append(URLEncoder.encode(deviceCode.trim(), "UTF-8"));
-        form.append("&grant_type=").append(URLEncoder.encode(GRANT_TYPE_DEVICE, "UTF-8"));
-
-        ServiceHttpClient.Response response = mHttpClient.postForm(InnerTubeConfig.OAUTH_TOKEN_URL, form.toString());
-        return parsePollResult(response.code, response.body);
-    }
-
-    @Override
-    public TokenResponse refreshAccessToken(String clientId, String clientSecret, String refreshToken) throws IOException {
-        return refreshAccessToken(clientId, clientSecret, refreshToken, "");
-    }
-
-    @Override
-    public TokenResponse refreshAccessToken(
-            String clientId,
-            String clientSecret,
-            String refreshToken,
-            String previousScope
-    ) throws IOException {
-        if (Helpers.isNullOrBlank(clientId) || Helpers.isNullOrBlank(refreshToken)) {
-            throw new FeedException(FeedErrorKind.AUTH, 0, "Cannot refresh token without client ID and refresh token");
-        }
-        StringBuilder form = new StringBuilder();
-        form.append("client_id=").append(URLEncoder.encode(clientId.trim(), "UTF-8"));
-        if (!Helpers.isNullOrBlank(clientSecret)) {
-            form.append("&client_secret=").append(URLEncoder.encode(clientSecret.trim(), "UTF-8"));
-        }
-        form.append("&refresh_token=").append(URLEncoder.encode(refreshToken.trim(), "UTF-8"));
-        form.append("&grant_type=").append(URLEncoder.encode(GRANT_TYPE_REFRESH, "UTF-8"));
-
-        ServiceHttpClient.Response response = mHttpClient.postForm(InnerTubeConfig.OAUTH_TOKEN_URL, form.toString());
-        if (!response.isSuccessful()) {
-            String desc = extractOAuthErrorDescription(response.body);
-            throw new FeedException(
-                    FeedErrorKind.AUTH,
-                    response.code,
-                    desc.isEmpty() ? "Token refresh HTTP " + response.code : desc
-            );
-        }
-        TokenResponse refreshed = parseTokenResponse(response.body);
-        String effectiveRefresh = refreshed.getRefreshToken().isEmpty() ? refreshToken : refreshed.getRefreshToken();
-        // Per RFC 6749 §5.1, omitted scope on refresh retains previousScope; an explicit scope supersedes it.
-        String effectiveScope = refreshed.getScope().isEmpty()
-                ? (previousScope != null ? previousScope.trim() : "")
-                : refreshed.getScope();
-        return new TokenResponse(
-                refreshed.getAccessToken(),
-                effectiveRefresh,
-                refreshed.getExpiresInSeconds(),
-                refreshed.getTokenType(),
-                effectiveScope
-        );
-    }
-
-    @Override
-    public AccountInfo fetchAccountInfo(String accessToken) throws IOException {
-        if (Helpers.isNullOrBlank(accessToken)) {
-            throw new FeedException(FeedErrorKind.AUTH, 0, "Access token is missing");
-        }
-        Map<String, String> headers = Collections.singletonMap("Authorization", "Bearer " + accessToken.trim());
-        ServiceHttpClient.Response response = mHttpClient.get(InnerTubeConfig.OAUTH_USERINFO_URL, headers);
-        if (!response.isSuccessful()) {
-            throw new FeedException(FeedErrorKind.AUTH, response.code, "Unable to fetch Google account info (HTTP " + response.code + ")");
-        }
-        return parseAccountInfo(response.body);
-    }
-
-    @Override
-    public void signOut() {
-        mCurrentSession = null;
-        notifyListener(null);
-    }
-
-    private void notifyListener(AuthSession session) {
-        SessionListener listener = mSessionListener;
-        if (listener != null) {
-            listener.onSessionChanged(session);
-        }
-    }
-
-    public static DeviceCodeResponse parseDeviceCode(String json) throws IOException {
-        try {
-            JSONObject obj = new JSONObject(json);
-            String verificationUrl = obj.optString("verification_url", "");
-            if (verificationUrl.isEmpty()) {
-                verificationUrl = obj.optString("verification_uri", "");
+    private void startStorageSyncAsync() {
+        new Thread(() -> {
+            try {
+                mAccountManager.syncStorage();
+            } catch (Exception e) {
+                e.printStackTrace();
             }
-            return new DeviceCodeResponse(
-                    obj.optString("device_code", ""),
-                    obj.optString("user_code", ""),
-                    verificationUrl,
-                    obj.optInt("expires_in", 0),
-                    obj.optInt("interval", 5)
-            );
-        } catch (JSONException ex) {
-            throw new FeedException(FeedErrorKind.PARSE, 0, "Invalid device-code JSON", ex);
+        }, "AccountStorageSync").start();
+    }
+
+    /**
+     * Adopt the persisted access header when it belongs to the CURRENT account's refresh token
+     * and is still inside {@link #TOKEN_REFRESH_PERIOD_MS}. A revoked-early token is handled by
+     * the transport's one-shot 401 retry through {@link #refreshRejectedAuthHeader}.
+     */
+    private boolean restorePersistedAuthHeader() {
+        AuthTokenCache cache = getAuthTokenCache();
+        if (cache == null) {
+            return false;
+        }
+
+        String data = cache.getData();
+        if (data == null) {
+            return false;
+        }
+
+        String[] parts = Helpers.split(data, AUTH_CACHE_DELIM);
+        if (parts == null || parts.length != 3) {
+            return false;
+        }
+
+        Account account = mAccountManager.getSelectedAccount();
+        String refreshToken = account != null ? ((YouTubeAccount) account).getRefreshToken() : null;
+        if (refreshToken == null || !Helpers.equals(refreshToken, parts[2])) {
+            return false;
+        }
+
+        long persistedTime = Helpers.parseLong(parts, 1, -1);
+        long age = System.currentTimeMillis() - persistedTime;
+        if (persistedTime <= 0 || age < 0 || age >= TOKEN_REFRESH_PERIOD_MS) {
+            return false;
+        }
+
+        mCachedAuthorizationHeader = parts[0];
+        mCacheUpdateTime = persistedTime;
+        syncWithRetrofit();
+        Log.d(TAG, "Restored persisted authorization header (age " + (age / 60_000) + " min)");
+        return true;
+    }
+
+    private void persistAuthHeader() {
+        AuthTokenCache cache = getAuthTokenCache();
+        if (cache == null) {
+            return;
+        }
+
+        Account account = mAccountManager.getSelectedAccount();
+        String refreshToken = account != null ? ((YouTubeAccount) account).getRefreshToken() : null;
+        if (mCachedAuthorizationHeader == null || refreshToken == null) {
+            cache.setData(null);
+            return;
+        }
+
+        cache.setData(Helpers.join(AUTH_CACHE_DELIM,
+                mCachedAuthorizationHeader, String.valueOf(mCacheUpdateTime), refreshToken));
+    }
+
+    private AuthTokenCache getAuthTokenCache() {
+        if (Helpers.isJUnitTest() || GlobalPreferences.sInstance == null) {
+            return null;
+        }
+
+        if (mAuthTokenCache == null) {
+            mAuthTokenCache = new AuthTokenCache(GlobalPreferences.sInstance.getContext());
+        }
+
+        return mAuthTokenCache;
+    }
+
+    /**
+     * Transport callback: an authed API call got a 401, i.e. the access token died before its
+     * 60-min window ended (server-side revoke). Drop it (memory + disk) and mint a fresh one.
+     *
+     * @return true when the caller now has a DIFFERENT header to retry with
+     */
+    public synchronized boolean refreshRejectedAuthHeader(String rejectedHeader) {
+        if (rejectedHeader == null) {
+            return false;
+        }
+
+        if (Helpers.equals(mCachedAuthorizationHeader, rejectedHeader)) {
+            invalidateCache();
+        }
+
+        updateAuthHeadersIfNeeded();
+
+        return mCachedAuthorizationHeader != null && !Helpers.equals(mCachedAuthorizationHeader, rejectedHeader);
+    }
+
+    @Override
+    public boolean isSigned() {
+        // Condition created for the case when a device in offline mode.
+        return mAccountManager.getSelectedAccount() != null;
+    }
+
+    @Override
+    public List<Account> getAccounts() {
+        return mAccountManager.getAccounts();
+    }
+
+    @Nullable
+    @Override
+    public Account getSelectedAccount() {
+        return mAccountManager.getSelectedAccount();
+    }
+
+    public void invalidateCache() {
+        mCachedAuthorizationHeader = null;
+        mCacheUpdateTime = 0;
+
+        // The persisted copy must die with the in-memory one (account switch, 401 revoke) —
+        // otherwise restorePersistedAuthHeader() resurrects the invalidated header.
+        AuthTokenCache cache = getAuthTokenCache();
+        if (cache != null) {
+            cache.setData(null);
         }
     }
 
-    public static AuthPollResult parsePollResult(int httpStatus, String json) throws IOException {
-        if (httpStatus >= 200 && httpStatus < 300) {
-            return AuthPollResult.success(parseTokenResponse(json));
+    // Fix empty content when quickly switch accounts???
+    @Override
+    public synchronized void selectAccount(Account account) {
+        mAccountManager.selectAccount(account);
+    }
+
+    @Override
+    public synchronized void removeAccount(Account account) {
+        mAccountManager.removeAccount(account);
+    }
+
+    @Override
+    public String printDebugInfo() {
+        String name = "none";
+        String header = "none";
+        String token = "none";
+
+        if (mCachedAuthorizationHeader != null) {
+            header = "ok";
         }
-        try {
-            JSONObject obj = new JSONObject(json != null && !json.isEmpty() ? json : "{}");
-            String error = obj.optString("error", "");
-            String desc = obj.optString("error_description", "");
-            switch (error) {
-                case "authorization_pending":
-                    return AuthPollResult.pending();
-                case "slow_down":
-                    return AuthPollResult.slowDown();
-                case "access_denied":
-                    return AuthPollResult.accessDenied(desc.isEmpty() ? "Authorization was denied" : desc);
-                case "expired_token":
-                    return AuthPollResult.expiredToken(desc.isEmpty() ? "Device code expired" : desc);
-                default:
-                    String message = !desc.isEmpty() ? desc : ("OAuth token HTTP " + httpStatus);
-                    return AuthPollResult.error(error.isEmpty() ? "http_" + httpStatus : error, message);
+
+        Account account = getSelectedAccount();
+
+        if (account instanceof YouTubeAccount) {
+            if (account.getName() != null) {
+                name = "ok";
             }
-        } catch (JSONException ex) {
-            return AuthPollResult.error("parse_error", "Invalid OAuth token response (HTTP " + httpStatus + ")");
-        }
-    }
-
-    public static TokenResponse parseTokenResponse(String json) throws IOException {
-        try {
-            JSONObject obj = new JSONObject(json);
-            String accessToken = obj.optString("access_token", "");
-            if (accessToken.isEmpty()) {
-                throw new FeedException(FeedErrorKind.PARSE, 0, "OAuth response missing access_token");
+            if (((YouTubeAccount) account).getRefreshToken() != null) {
+                token = "ok";
             }
-            return new TokenResponse(
-                    accessToken,
-                    obj.optString("refresh_token", ""),
-                    obj.optInt("expires_in", 3600),
-                    obj.optString("token_type", "Bearer"),
-                    obj.optString("scope", "")
-            );
-        } catch (JSONException ex) {
-            throw new FeedException(FeedErrorKind.PARSE, 0, "Invalid OAuth token JSON", ex);
         }
+
+        return String.format("name=%s;header=%s;token=%s", name, header, token);
     }
 
-    public static AccountInfo parseAccountInfo(String json) throws IOException {
-        try {
-            JSONObject obj = new JSONObject(json);
-            String sub = obj.optString("sub", "");
-            String name = obj.optString("name", "");
-            String email = obj.optString("email", "");
-            String picture = obj.optString("picture", "");
-            if (name.isEmpty() && !email.isEmpty()) {
-                name = email;
+    /**
+     * Authorization should be updated periodically (see expire_in field in response)
+     */
+    private String createAuthorizationHeader(String refreshToken) {
+        Log.d(TAG, "Updating authorization header...");
+
+        String authorizationHeader = null;
+
+        AccessToken token = obtainAccessToken(refreshToken);
+
+        if (token != null) {
+            authorizationHeader = String.format("%s %s", token.getTokenType(), token.getAccessToken());
+        } else {
+            Log.e(TAG, "Access token is null!");
+        }
+
+        return authorizationHeader;
+    }
+
+    private AccessToken obtainAccessToken(String refreshToken) {
+        // We don't have context, so can't create instance here.
+        // Let's hope someone already created one for us.
+        if (GlobalPreferences.sInstance == null) {
+            Log.e(TAG, "GlobalPreferences is null!");
+            return null;
+        }
+
+        AccessToken token = null;
+
+        if (refreshToken != null) {
+            token = getAuthService().updateAccessToken(refreshToken);
+        }
+
+        return token;
+    }
+
+    private void syncWithRetrofit() {
+        if (Helpers.isJUnitTest()) {
+            return;
+        }
+
+        Map<String, String> headers = RetrofitOkHttpHelper.getAuthHeaders();
+        headers.clear();
+
+        Account selectedAccount = getSelectedAccount();
+
+        if (mCachedAuthorizationHeader != null && selectedAccount != null) {
+            headers.put("Authorization", mCachedAuthorizationHeader);
+            String pageIdToken = ((YouTubeAccount) selectedAccount).getPageIdToken();
+            if (pageIdToken != null) {
+                // Apply branded account rights (restricted videos). Branded refresh token with current account page id.
+                headers.put("X-Goog-Pageid", pageIdToken);
             }
-            return new AccountInfo(sub, name, email, picture);
-        } catch (JSONException ex) {
-            throw new FeedException(FeedErrorKind.PARSE, 0, "Invalid account info JSON", ex);
         }
     }
 
-    private static String extractOAuthErrorDescription(String body) {
-        if (Helpers.isNullOrBlank(body)) {
-            return "";
-        }
-        try {
-            JSONObject obj = new JSONObject(body);
-            String desc = obj.optString("error_description", "");
-            if (!desc.isEmpty()) return desc;
-            return obj.optString("error", "");
-        } catch (JSONException ignored) {
-            return "";
-        }
+    @Override
+    public void addOnAccountChange(OnAccountChange listener) {
+        mAccountManager.addOnAccountChange(listener);
+    }
+
+    @NonNull
+    private static AuthService getAuthService() {
+        return AuthService.instance();
     }
 }

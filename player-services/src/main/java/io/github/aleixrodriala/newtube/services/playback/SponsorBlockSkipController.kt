@@ -1,7 +1,6 @@
 package io.github.aleixrodriala.newtube.services.playback
 
 import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment
-import com.liskovsoft.youtubeapi.block.SponsorBlockServiceImpl
 
 /**
  * Coordinates automatic SponsorBlock segment skipping while preventing duplicate seek loops.
@@ -9,11 +8,11 @@ import com.liskovsoft.youtubeapi.block.SponsorBlockServiceImpl
 class SponsorBlockSkipController {
     private var currentVideoId: String? = null
     private var segments: List<SponsorSegment> = emptyList()
-    private val skippedUuids = HashSet<String>()
+    private val skippedKeys = HashSet<String>()
 
     fun loadSegments(videoId: String?, newSegments: List<SponsorSegment>) {
         if (videoId != currentVideoId) {
-            skippedUuids.clear()
+            skippedKeys.clear()
             currentVideoId = videoId
         }
         segments = newSegments
@@ -22,18 +21,31 @@ class SponsorBlockSkipController {
     fun clear() {
         currentVideoId = null
         segments = emptyList()
-        skippedUuids.clear()
+        skippedKeys.clear()
     }
 
     fun checkPositionForSkip(positionMs: Long, enabled: Boolean): SponsorSegment? {
         if (!enabled || segments.isEmpty()) return null
-        val match = SponsorBlockServiceImpl.findActiveSegment(segments, positionMs) ?: return null
-        val key = match.uuid.ifEmpty { "${match.category}_${match.startMs}_${match.endMs}" }
-        if (!skippedUuids.add(key)) {
+        val match = findActiveSegment(segments, positionMs) ?: return null
+        val key = "${match.category.orEmpty()}_${match.startMs}_${match.endMs}"
+        if (!skippedKeys.add(key)) {
             return null
         }
         return match
     }
 
     fun getSegments(): List<SponsorSegment> = segments
+
+    companion object {
+        fun findActiveSegment(segments: List<SponsorSegment>, positionMs: Long): SponsorSegment? {
+            for (seg in segments) {
+                val start = seg.startMs
+                val end = seg.endMs
+                if (end > start && positionMs >= start && positionMs < end) {
+                    return seg
+                }
+            }
+            return null
+        }
+    }
 }

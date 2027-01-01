@@ -11,7 +11,7 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk = 36
+  compileSdk = 37
 
   defaultConfig {
     applicationId = "com.aistudio.newtube.arntwb"
@@ -128,6 +128,8 @@ dependencies {
   // Part 2: SmartTube Core Engine (MediaServiceCore)
   implementation(project(":mediaserviceinterfaces"))
   implementation(project(":youtubeapi"))
+  implementation("io.reactivex.rxjava3:rxjava:${rootProject.extra["rxJavaVersion"]}")
+  implementation("io.reactivex.rxjava3:rxandroid:${rootProject.extra["rxAndroidVersion"]}")
 
   // Part 3: Media3 Player, Foreground Services, Downloads, PiP & TV Remote
   implementation(project(":player-services"))

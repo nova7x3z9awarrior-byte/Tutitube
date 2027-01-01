@@ -1,41 +1,24 @@
 package com.liskovsoft.mediaserviceinterfaces.data;
 
-public final class SponsorSegment {
-    private final String mUuid;
-    private final String mCategory;
-    private final String mActionType;
-    private final long mStartMs;
-    private final long mEndMs;
-    private final int mVotes;
-    private final boolean mLocked;
+/**
+ * <a href="https://wiki.sponsor.ajay.app/w/Segment_Categories">Segment specs</a><br/>
+ * <a href="https://wiki.sponsor.ajay.app/w/API_Docs">Segment API</a><br/>
+ */
+public interface SponsorSegment {
+    String CATEGORY_SPONSOR = "sponsor";
+    String CATEGORY_INTRO = "intro";
+    String CATEGORY_OUTRO = "outro";
+    String CATEGORY_INTERACTION = "interaction";
+    String CATEGORY_SELF_PROMO = "selfpromo";
+    String CATEGORY_MUSIC_OFF_TOPIC = "music_offtopic";
+    String CATEGORY_PREVIEW_RECAP = "preview";
+    String CATEGORY_POI_HIGHLIGHT = "poi_highlight";
+    String CATEGORY_FILLER = "filler";
+    String ACTION_SKIP = "skip";
+    String ACTION_MUTE = "mute";
 
-    public SponsorSegment(
-            String uuid,
-            String category,
-            String actionType,
-            long startMs,
-            long endMs,
-            int votes,
-            boolean locked
-    ) {
-        mUuid = uuid != null ? uuid : "";
-        mCategory = category != null ? category : "sponsor";
-        mActionType = actionType != null ? actionType : "skip";
-        mStartMs = Math.max(0L, startMs);
-        mEndMs = Math.max(mStartMs, endMs);
-        mVotes = votes;
-        mLocked = locked;
-    }
-
-    public String getUuid() { return mUuid; }
-    public String getCategory() { return mCategory; }
-    public String getActionType() { return mActionType; }
-    public long getStartMs() { return mStartMs; }
-    public long getEndMs() { return mEndMs; }
-    public int getVotes() { return mVotes; }
-    public boolean isLocked() { return mLocked; }
-
-    public boolean containsPosition(long positionMs) {
-        return positionMs >= mStartMs && positionMs < mEndMs;
-    }
+    long getStartMs();
+    long getEndMs();
+    String getCategory();
+    String getAction();
 }

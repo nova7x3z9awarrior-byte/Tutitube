@@ -1,51 +1,86 @@
 package com.liskovsoft.sharedutils.mylogger;
 
-/**
- * Lightweight, allocation-conscious logger mirroring SmartTube's SharedUtils logger API.
- */
-public final class Log {
-    private static final String PREFIX = "NewTube/";
-    private static volatile boolean sDebugEnabled = true;
+import android.content.Context;
 
-    private Log() {}
+public class Log {
+    public static final String LOG_TYPE_FILE = "log_type_file";
+    public static final String LOG_TYPE_SYSTEM = "log_type_system";
 
-    public static void setDebugEnabled(boolean enabled) {
-        sDebugEnabled = enabled;
+    private static MyLogger sLogger = new SystemLogger();
+
+    public static void d(String tag, Object msg, Object... formatArgs) {
+        sLogger.d(tag, formatMsg(msg, formatArgs));
     }
 
-    public static boolean isDebugEnabled() {
-        return sDebugEnabled;
+    public static void i(String tag, Object msg, Object... formatArgs) {
+        sLogger.i(tag, formatMsg(msg, formatArgs));
     }
 
-    public static void d(String tag, String msg) {
-        if (sDebugEnabled && msg != null) {
-            android.util.Log.d(formatTag(tag), msg);
+    public static void w(String tag, Object msg, Object... formatArgs) {
+        sLogger.w(tag, formatMsg(msg, formatArgs));
+    }
+
+    public static void e(String tag, Object msg, Object... formatArgs) {
+        sLogger.e(tag, formatMsg(msg, formatArgs));
+    }
+
+    public static void i(String tag, Object msg, Throwable ex) {
+        i(tag, msg + " " + ex.getMessage());
+    }
+
+    public static void e(String tag, Object msg, Throwable ex) {
+        if (msg != null && ex != null) {
+            e(tag, msg + " " + ex.getMessage());
         }
     }
 
-    public static void i(String tag, String msg) {
-        if (msg != null) {
-            android.util.Log.i(formatTag(tag), msg);
+    public static void d(String tag, Object msg, Throwable ex) {
+        d(tag, msg + " " + ex.getMessage());
+    }
+
+    public static void w(String tag, Object msg, Throwable ex) {
+        w(tag, msg + " " + ex.getMessage());
+    }
+
+    /**
+     * In case of file, flushes all data to disk
+     */
+    public static void flush() {
+        sLogger.flush();
+    }
+
+    public static void init(Context context, String logType, String customLabel) {
+        if (sLogger.getLogType().equals(logType)) {
+            return;
+        }
+
+        switch (logType) {
+            case LOG_TYPE_FILE:
+                sLogger = new FileLogger(context, customLabel);
+                break;
+            case LOG_TYPE_SYSTEM:
+                sLogger = new SystemLogger();
+                break;
         }
     }
 
-    public static void w(String tag, String msg) {
-        if (msg != null) {
-            android.util.Log.w(formatTag(tag), msg);
+    public static String getLogType() {
+        if (sLogger != null) {
+            return sLogger.getLogType();
         }
+
+        return LOG_TYPE_SYSTEM;
     }
 
-    public static void e(String tag, String msg) {
-        if (msg != null) {
-            android.util.Log.e(formatTag(tag), msg);
+    private static String formatMsg(Object msg, Object... formatArgs) {
+        String result = null;
+
+        if (msg != null && formatArgs != null && formatArgs.length > 0) {
+            result = String.format(msg.toString(), formatArgs);
+        } else if (msg != null) {
+            result = msg.toString();
         }
-    }
 
-    public static void e(String tag, String msg, Throwable error) {
-        android.util.Log.e(formatTag(tag), msg != null ? msg : "", error);
-    }
-
-    private static String formatTag(String tag) {
-        return tag == null || tag.isEmpty() ? "NewTube" : PREFIX + tag;
+        return result;
     }
 }

@@ -58,8 +58,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.ui.state.AuthUiState
+import com.example.ui.state.FormatHelpers
 import com.example.ui.state.NewTubeUiState
-import com.liskovsoft.sharedutils.helpers.Helpers
 import io.github.aleixrodriala.newtube.services.remote.TvRemotePairingClient
 
 private val QUALITY_CHOICES = listOf(360, 720, 1080)
@@ -319,99 +319,6 @@ private fun GoogleAccountSection(
       }
     }
 
-    is AuthUiState.FetchingConfig -> {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.testTag("auth_fetching_config"),
-      ) {
-        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-        Text(
-          text = stringResource(R.string.label_auth_fetching_config),
-          style = MaterialTheme.typography.bodyMedium,
-        )
-      }
-    }
-
-    is AuthUiState.ConfigurationError -> {
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("auth_config_error_notice"),
-      ) {
-        Row(
-          modifier = Modifier.padding(12.dp),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Info,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = stringResource(R.string.error_title_config),
-              style = MaterialTheme.typography.titleSmall,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = authState.message,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
-      Button(
-        onClick = onStartSignIn,
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp)
-          .testTag("retry_google_auth_button"),
-      ) {
-        Text(stringResource(R.string.action_try_again))
-      }
-    }
-
-    is AuthUiState.MissingConfiguration -> {
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("auth_missing_config_notice"),
-      ) {
-        Row(
-          modifier = Modifier.padding(12.dp),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Info,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = stringResource(R.string.label_auth_missing_config_title),
-              style = MaterialTheme.typography.titleSmall,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = stringResource(R.string.label_auth_missing_config_desc),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-      }
-    }
-
     is AuthUiState.RequestingDeviceCode -> {
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -497,7 +404,7 @@ private fun GoogleAccountSection(
         Text(
           text = stringResource(
             R.string.label_auth_expires_in,
-            Helpers.formatDurationMs(authState.remainingSeconds * 1_000L),
+            FormatHelpers.formatDurationMs(authState.remainingSeconds * 1_000L),
           ),
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -515,6 +422,9 @@ private fun GoogleAccountSection(
     }
 
     is AuthUiState.Authorized -> {
+      val avatar = authState.account.avatarImageUrl.orEmpty()
+      val displayName = authState.account.name.orEmpty()
+      val email = authState.account.email.orEmpty()
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -522,9 +432,9 @@ private fun GoogleAccountSection(
           .fillMaxWidth()
           .testTag("auth_authorized_account"),
       ) {
-        if (authState.account.avatarUrl.isNotBlank()) {
+        if (avatar.isNotBlank()) {
           AsyncImage(
-            model = authState.account.avatarUrl,
+            model = avatar,
             contentDescription = stringResource(R.string.cd_account_avatar),
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -541,13 +451,13 @@ private fun GoogleAccountSection(
         }
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = authState.account.displayName.ifBlank { stringResource(R.string.label_auth_connected) },
+            text = displayName.ifBlank { stringResource(R.string.label_auth_connected) },
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
           )
-          if (authState.account.email.isNotBlank()) {
+          if (email.isNotBlank()) {
             Text(
-              text = authState.account.email,
+              text = email,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -568,6 +478,9 @@ private fun GoogleAccountSection(
     is AuthUiState.ReauthorizationRequired -> {
       val preserved = authState.account
       if (preserved != null) {
+        val avatar = preserved.avatarImageUrl.orEmpty()
+        val displayName = preserved.name.orEmpty()
+        val email = preserved.email.orEmpty()
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -575,9 +488,9 @@ private fun GoogleAccountSection(
             .fillMaxWidth()
             .testTag("auth_reauth_account"),
         ) {
-          if (preserved.avatarUrl.isNotBlank()) {
+          if (avatar.isNotBlank()) {
             AsyncImage(
-              model = preserved.avatarUrl,
+              model = avatar,
               contentDescription = stringResource(R.string.cd_account_avatar),
               contentScale = ContentScale.Crop,
               modifier = Modifier
@@ -594,13 +507,13 @@ private fun GoogleAccountSection(
           }
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = preserved.displayName.ifBlank { stringResource(R.string.label_auth_connected) },
+              text = displayName.ifBlank { stringResource(R.string.label_auth_connected) },
               style = MaterialTheme.typography.titleSmall,
               color = MaterialTheme.colorScheme.onSurface,
             )
-            if (preserved.email.isNotBlank()) {
+            if (email.isNotBlank()) {
               Text(
-                text = preserved.email,
+                text = email,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -657,40 +570,6 @@ private fun GoogleAccountSection(
           .testTag("sign_out_button"),
       ) {
         Text(stringResource(R.string.action_sign_out))
-      }
-    }
-
-    is AuthUiState.CodeExpired -> {
-      Text(
-        text = stringResource(R.string.label_auth_expired),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
-      Button(
-        onClick = onStartSignIn,
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp)
-          .testTag("retry_google_auth_button"),
-      ) {
-        Text(stringResource(R.string.action_try_again))
-      }
-    }
-
-    is AuthUiState.AccessDenied -> {
-      Text(
-        text = authState.message.ifBlank { stringResource(R.string.label_auth_access_denied) },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
-      Button(
-        onClick = onStartSignIn,
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp)
-          .testTag("retry_google_auth_button"),
-      ) {
-        Text(stringResource(R.string.action_try_again))
       }
     }
 

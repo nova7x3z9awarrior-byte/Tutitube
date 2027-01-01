@@ -58,10 +58,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.ui.state.FeedErrorKind
 import com.example.ui.state.FeedState
-import com.liskovsoft.mediaserviceinterfaces.data.FeedErrorKind
+import com.example.ui.state.FormatHelpers
+import com.example.ui.state.displayPublishedText
+import com.example.ui.state.displayThumbnailUrl
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
-import com.liskovsoft.sharedutils.helpers.Helpers
 
 @Composable
 fun VideoFeedList(
@@ -219,9 +221,7 @@ fun VideoFeedList(
             }
           }
 
-          if (feedState.sourceLabel.equals("Explore Topics", ignoreCase = true)
-            || feedState.sourceLabel.equals("Trending", ignoreCase = true)
-          ) {
+          if (feedState.sourceLabel.equals("Trending", ignoreCase = true)) {
             item(key = "feed_source_banner", contentType = "banner") {
               Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -231,11 +231,7 @@ fun VideoFeedList(
                   .testTag("feed_topics_banner"),
               ) {
                 Text(
-                  text = if (feedState.sourceLabel.equals("Explore Topics", ignoreCase = true)) {
-                    stringResource(R.string.label_source_explore_topics)
-                  } else {
-                    stringResource(R.string.label_source_trending)
-                  },
+                  text = stringResource(R.string.label_source_trending),
                   style = MaterialTheme.typography.labelMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -246,7 +242,7 @@ fun VideoFeedList(
 
           items(
             items = feedState.items,
-            key = { it.videoId },
+            key = { it.videoId ?: it.hashCode().toString() },
             contentType = { "video_card" },
           ) { item ->
             VideoCard(
@@ -291,12 +287,17 @@ fun VideoCard(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val thumbUrl = item.displayThumbnailUrl
+  val publishedText = item.displayPublishedText
+  val titleText = item.title.orEmpty()
+  val authorText = item.author.orEmpty()
+  val videoKey = item.videoId.orEmpty()
   val durationText = remember(item.durationMs, item.isLive) {
-    if (item.isLive) null else Helpers.formatDurationMs(item.durationMs)
+    if (item.isLive) null else FormatHelpers.formatDurationMs(item.durationMs)
   }
-  val imageRequest = remember(item.thumbnailUrl) {
+  val imageRequest = remember(thumbUrl) {
     ImageRequest.Builder(context)
-      .data(item.thumbnailUrl)
+      .data(thumbUrl)
       .allowRgb565(true)
       .crossfade(false)
       .build()
@@ -310,7 +311,7 @@ fun VideoCard(
       .fillMaxWidth()
       .clip(MaterialTheme.shapes.medium)
       .clickable(onClick = onClick)
-      .testTag("video_card_${item.videoId}"),
+      .testTag("video_card_$videoKey"),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       Box(
@@ -319,10 +320,10 @@ fun VideoCard(
           .aspectRatio(16f / 9f)
           .background(MaterialTheme.colorScheme.surfaceVariant),
       ) {
-        if (item.thumbnailUrl.isNotBlank()) {
+        if (thumbUrl.isNotBlank()) {
           AsyncImage(
             model = imageRequest,
-            contentDescription = stringResource(R.string.cd_video_thumbnail, item.title),
+            contentDescription = stringResource(R.string.cd_video_thumbnail, titleText),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
           )
@@ -360,7 +361,7 @@ fun VideoCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Text(
-          text = item.title,
+          text = titleText,
           style = MaterialTheme.typography.titleSmall,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 2,
@@ -371,20 +372,20 @@ fun VideoCard(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = item.author,
+            text = authorText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          if (item.publishedText.isNotBlank()) {
+          if (publishedText.isNotBlank()) {
             Text(
               text = "•",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-              text = item.publishedText,
+              text = publishedText,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,

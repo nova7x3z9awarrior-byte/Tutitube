@@ -1,6 +1,6 @@
 package com.example
 
-import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
+import com.example.ui.state.LocalMediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment
 import io.github.aleixrodriala.newtube.services.downloads.DownloadEntry
 import io.github.aleixrodriala.newtube.services.downloads.DownloadStatus
@@ -24,17 +24,29 @@ import java.nio.file.Files
 @Config(sdk = [36])
 class Part3ServicesTest {
 
+  private data class TestSponsorSegment(
+    private val mCategory: String,
+    private val mAction: String,
+    private val mStartMs: Long,
+    private val mEndMs: Long,
+  ) : SponsorSegment {
+    override fun getStartMs(): Long = mStartMs
+    override fun getEndMs(): Long = mEndMs
+    override fun getCategory(): String = mCategory
+    override fun getAction(): String = mAction
+  }
+
   @Test
   fun sponsorSkipController_skipsOncePerSegmentAndResetsOnNewVideo() {
     val controller = SponsorBlockSkipController()
-    val seg = SponsorSegment("uuid-1", "sponsor", "skip", 10_000L, 30_000L, 5, false)
+    val seg = TestSponsorSegment("sponsor", "skip", 10_000L, 30_000L)
     controller.loadSegments("abc123def45", listOf(seg))
 
     val firstHit = controller.checkPositionForSkip(15_000L, enabled = true)
     assertNotNull(firstHit)
     assertEquals(30_000L, firstHit!!.endMs)
 
-    // Must not loop on same segment UUID.
+    // Must not loop on same segment.
     assertNull(controller.checkPositionForSkip(16_000L, enabled = true))
 
     // Resetting for a new video allows skipping again.
@@ -55,7 +67,7 @@ class Part3ServicesTest {
 
   @Test
   fun playbackUiState_prefersDeArrowTitleAndComputesProgress() {
-    val item = MediaItem("abc123def45", "Clickbait Title", "Author", "", "", 100_000L, 0L, "", 0, false)
+    val item = LocalMediaItem("abc123def45", "Clickbait Title", "Author", mDurationMs = 100_000L)
     val state = PlaybackUiState(
       currentItem = item,
       queue = listOf(item),

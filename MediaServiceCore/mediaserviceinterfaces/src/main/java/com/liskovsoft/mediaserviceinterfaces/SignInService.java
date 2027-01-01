@@ -1,40 +1,26 @@
 package com.liskovsoft.mediaserviceinterfaces;
 
-import com.liskovsoft.mediaserviceinterfaces.data.AccountInfo;
-import com.liskovsoft.mediaserviceinterfaces.data.AuthPollResult;
-import com.liskovsoft.mediaserviceinterfaces.data.AuthSession;
-import com.liskovsoft.mediaserviceinterfaces.data.DeviceCodeResponse;
-import com.liskovsoft.mediaserviceinterfaces.data.TokenResponse;
-import java.io.IOException;
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
+import io.reactivex.rxjava3.core.Observable;
+
+import java.util.List;
 
 public interface SignInService {
-    interface SessionListener {
-        void onSessionChanged(AuthSession session);
+    interface OnAccountChange {
+        void onAccountChanged(Account account);
     }
+    boolean isSigned();
+    List<Account> getAccounts();
+    Account getSelectedAccount();
+    void addOnAccountChange(OnAccountChange listener);
+    void selectAccount(Account account);
+    void removeAccount(Account account);
+    String printDebugInfo();
 
-    boolean isSignedIn();
-    AccountInfo getSelectedAccount();
-    AuthSession getCurrentSession();
-    String getAccessToken();
-    default String getGrantedScope() { return ""; }
-    default boolean hasRequiredYouTubeScope() { return false; }
-    default boolean isReauthRequired() { return false; }
-    default void markReauthorizationRequired(String rejectedScope) {}
-
-    DeviceCodeResponse requestDeviceCode(String clientId) throws IOException;
-    AuthPollResult pollForToken(String clientId, String clientSecret, String deviceCode) throws IOException;
-    TokenResponse refreshAccessToken(String clientId, String clientSecret, String refreshToken) throws IOException;
-    default TokenResponse refreshAccessToken(
-            String clientId,
-            String clientSecret,
-            String refreshToken,
-            String previousScope
-    ) throws IOException {
-        return refreshAccessToken(clientId, clientSecret, refreshToken);
-    }
-    AccountInfo fetchAccountInfo(String accessToken) throws IOException;
-
-    void setSession(AuthSession session);
-    void setSessionListener(SessionListener listener);
-    void signOut();
+    // RxJava interfaces
+    /**
+     * Trying to login using 2-factor authentication
+     * @return user code, user should apply this code on service web page (e.g. <a href="https://yt.be/activate">https://yt.be/activate</a>)
+     */
+    Observable<String> signInObserve();
 }

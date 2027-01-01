@@ -12,7 +12,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.liskovsoft.sharedutils.mylogger.Log
-import com.liskovsoft.youtubeapi.common.helpers.ServiceHttpClient
 
 /**
  * Foreground Media3 MediaSessionService tuned with bounded buffers for smooth low-RAM playback.
@@ -30,7 +29,7 @@ class MediaPlaybackService : MediaSessionService() {
             .build()
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(ServiceHttpClient.DEFAULT_USER_AGENT)
+            .setUserAgent(DEFAULT_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(15_000)
@@ -79,5 +78,7 @@ class MediaPlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "MediaPlaybackService"
+        private const val DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
 }

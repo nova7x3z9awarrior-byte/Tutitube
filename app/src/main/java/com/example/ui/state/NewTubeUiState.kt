@@ -1,12 +1,11 @@
 package com.example.ui.state
 
 import androidx.compose.runtime.Immutable
-import com.liskovsoft.mediaserviceinterfaces.data.AccountInfo
 import com.liskovsoft.mediaserviceinterfaces.data.DislikeData
-import com.liskovsoft.mediaserviceinterfaces.data.FeedErrorKind
+import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
-import com.liskovsoft.mediaserviceinterfaces.data.PlayabilityStatus
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account
 import io.github.aleixrodriala.newtube.services.downloads.DownloadEntry
 import io.github.aleixrodriala.newtube.services.playback.PlaybackUiState
 import io.github.aleixrodriala.newtube.services.remote.PairedTvDevice
@@ -34,8 +33,9 @@ sealed interface FeedState {
     val nextPageKey: String? = null,
     val isLoadingMore: Boolean = false,
     val sourceLabel: String = "",
+    val sourceGroup: MediaGroup? = null,
   ) : FeedState {
-    val hasNextPage: Boolean get() = !nextPageKey.isNullOrBlank()
+    val hasNextPage: Boolean get() = !nextPageKey.isNullOrBlank() && sourceGroup != null
   }
   data class Error(
     val message: String,
@@ -48,23 +48,18 @@ sealed interface FeedState {
 @Immutable
 sealed interface AuthUiState {
   data object SignedOut : AuthUiState
-  data object FetchingConfig : AuthUiState
-  data class ConfigurationError(val message: String) : AuthUiState
-  data object MissingConfiguration : AuthUiState
   data object RequestingDeviceCode : AuthUiState
   data class DeviceCodeReady(
     val userCode: String,
     val verificationUrl: String,
-    val remainingSeconds: Int,
+    val remainingSeconds: Int = 1800,
     val isWaiting: Boolean = true,
   ) : AuthUiState
-  data class Authorized(val account: AccountInfo) : AuthUiState
+  data class Authorized(val account: Account) : AuthUiState
   data class ReauthorizationRequired(
-    val account: AccountInfo?,
+    val account: Account?,
     val reason: String,
   ) : AuthUiState
-  data object CodeExpired : AuthUiState
-  data class AccessDenied(val message: String) : AuthUiState
   data class Failed(val message: String) : AuthUiState
   data object SigningOut : AuthUiState
 }
@@ -80,13 +75,8 @@ sealed interface StreamResolutionState {
     val isAudioOnly: Boolean,
   ) : StreamResolutionState
   data class Unavailable(
-    val kind: PlayabilityStatus.Kind,
+    val kind: PlayabilityKind,
     val reason: String,
-  ) : StreamResolutionState
-  data class CipherRequired(
-    val cipherCount: Int,
-    val hasNParam: Boolean,
-    val clientUsed: String,
   ) : StreamResolutionState
   data class Error(val message: String) : StreamResolutionState
 }
@@ -123,7 +113,7 @@ data class NewTubeUiState(
   val activeDislikeData: DislikeData? = null,
   val isPlayerExpanded: Boolean = false,
   val settings: PlayerSettings = PlayerSettings(),
-  val account: AccountInfo? = null,
+  val account: Account? = null,
   val authState: AuthUiState = AuthUiState.SignedOut,
   val homeNeedsReauth: Boolean = false,
   val homeReauthReason: String? = null,
