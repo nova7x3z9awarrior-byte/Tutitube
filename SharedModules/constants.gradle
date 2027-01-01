@@ -1,8 +1,8 @@
-// Shared version constants aligned with gradle/libs.versions.toml and AI Studio toolchain.
+// Shared version constants aligned with gradle/libs.versions.toml and CI Android SDK.
 ext {
-    compileSdkVersion = 37
+    compileSdkVersion = 36
     minSdkVersion = 24
-    targetSdkVersion = 37
+    targetSdkVersion = 36
 
     javaVersion = JavaVersion.VERSION_17
 
