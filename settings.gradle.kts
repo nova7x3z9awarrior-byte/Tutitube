@@ -19,9 +19,28 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    maven { url = uri("https://jitpack.io") }
   }
 }
 
-rootProject.name = "My Application"
+rootProject.name = "NewTube"
 
 include(":app")
+
+// Part 1: Foundation & Shared Modules
+include(
+  ":filepicker-lib",
+  ":doubletapplayerview-media3",
+  ":slidableactivity",
+  ":sabr-media3",
+)
+
+val sharedModulesRoot = file("SharedModules")
+gradle.extensions.extraProperties["sharedModulesRoot"] = sharedModulesRoot
+gradle.extensions.extraProperties["sharedModulesConstants"] = file("SharedModules/constants.gradle")
+
+include(":sharedutils", ":sharedtests", ":appupdatechecker2", ":j2v8")
+project(":sharedutils").projectDir = File(sharedModulesRoot, "sharedutils")
+project(":sharedtests").projectDir = File(sharedModulesRoot, "sharedtests")
+project(":appupdatechecker2").projectDir = File(sharedModulesRoot, "appupdatechecker2")
+project(":j2v8").projectDir = File(sharedModulesRoot, "j2v8")
