@@ -1,0 +1,1 @@
+-keep class com.r0adkll.slidr.model.ModuleInfo { *; }

@@ -1,0 +1,13 @@
+// Shared version constants aligned with gradle/libs.versions.toml and AI Studio toolchain.
+ext {
+    compileSdkVersion = 37
+    minSdkVersion = 24
+    targetSdkVersion = 37
+
+    javaVersion = JavaVersion.VERSION_17
+
+    okhttpVersion = '4.10.0'
+    kotlinVersion = '2.4.21'
+    kotlinxVersion = '1.10.2'
+    cronetApiVersion = '119.6045.31'
+}

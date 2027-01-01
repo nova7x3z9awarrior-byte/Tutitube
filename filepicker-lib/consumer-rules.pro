@@ -1,0 +1,1 @@
+-keep class com.github.angads25.filepicker.model.ModuleInfo { *; }

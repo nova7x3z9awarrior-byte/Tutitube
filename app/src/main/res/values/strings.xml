@@ -1,3 +1,32 @@
 <resources>
     <string name="app_name">NewTube</string>
+    <string name="part1_badge">PART 1 OF 4 READY</string>
+    <string name="part1_headline">NewTube Foundation</string>
+    <string name="part1_subtitle">Core multi-module build verified and ready for Part 2 engine integration.</string>
+    <string name="section_modules">Compiled Modules</string>
+    <string name="section_diagnostics">Interactive Module Checks</string>
+    <string name="section_roadmap">4-Part Port Roadmap</string>
+    <string name="action_run_checks">Run Self-Checks</string>
+    <string name="action_reset_seek">Reset</string>
+    <string name="label_double_tap_sim">Double-Tap Seek Accumulator</string>
+    <string name="label_rewind_10s">-10s</string>
+    <string name="label_forward_10s">+10s</string>
+    <string name="label_quality_cap">SABR Quality Selector</string>
+    <string name="label_modules_count">%1$d / %2$d active</string>
+    <string name="label_checks_passed">%1$d / %2$d checks passed</string>
+    <string name="status_compiled">Compiled</string>
+    <string name="status_pending">Queued</string>
+    <string name="status_active">Complete</string>
+    <string name="cd_app_logo">NewTube app logo</string>
+    <string name="cd_check_passed">Check passed</string>
+    <string name="cd_check_failed">Check failed</string>
+    <string name="roadmap_p1_title">Part 1 — Foundation &amp; Shared Modules</string>
+    <string name="roadmap_p1_desc">Gradle modules, shared utils, update checker, gesture math, storage, SABR contracts, icon &amp; theme.</string>
+    <string name="roadmap_p2_title">Part 2 — SmartTube Core Engine</string>
+    <string name="roadmap_p2_desc">InnerTube API layer, device-code auth, SponsorBlock, DeArrow, and Return YouTube Dislike.</string>
+    <string name="roadmap_p3_title">Part 3 — Media3 Player &amp; Services</string>
+    <string name="roadmap_p3_desc">Background playback, PiP, offline download manager, and TV remote pairing.</string>
+    <string name="roadmap_p4_title">Part 4 — Touch Mobile UI</string>
+    <string name="roadmap_p4_desc">Home, Subscriptions, History, Downloads, You tabs, search, and draggable mini-player.</string>
+    <string name="note_upstream_source">Note: Because the raw GitHub repository is not in this workspace, Part 1 modules are cleanly reconstructed from NewTube\'s public architecture.</string>
 </resources>

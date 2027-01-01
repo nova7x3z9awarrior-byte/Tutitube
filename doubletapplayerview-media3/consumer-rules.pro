@@ -1,0 +1,1 @@
+-keep class com.github.vkay94.dtpv.ModuleInfo { *; }

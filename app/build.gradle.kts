@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.example"
+    applicationId = "com.aistudio.newtube.arntwb"
     minSdk = 24
     targetSdk = 37
     versionCode = 1
@@ -108,6 +108,7 @@ dependencies {
   implementation(project(":slidableactivity"))
   implementation(project(":sabr-media3"))
 
+  testImplementation(libs.androidx.core)
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)
   debugImplementation(libs.androidx.compose.ui.tooling)
