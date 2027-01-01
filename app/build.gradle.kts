@@ -108,6 +108,10 @@ dependencies {
   implementation(project(":slidableactivity"))
   implementation(project(":sabr-media3"))
 
+  // Part 2: SmartTube Core Engine (MediaServiceCore)
+  implementation(project(":mediaserviceinterfaces"))
+  implementation(project(":youtubeapi"))
+
   testImplementation(libs.androidx.core)
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)
