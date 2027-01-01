@@ -44,7 +44,7 @@ jobs:
 
       - name: Install Android platform
         run: |
-          sdkmanager --install "platforms;android-37"
+          sdkmanager --install "platforms;android-36"
           yes | sdkmanager --licenses >/dev/null
 
       - name: Create local debug signing key
