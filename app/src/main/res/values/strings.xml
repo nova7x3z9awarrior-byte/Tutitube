@@ -29,4 +29,79 @@
     <string name="roadmap_p4_title">Part 4 — Touch Mobile UI</string>
     <string name="roadmap_p4_desc">Home, Subscriptions, History, Downloads, You tabs, search, and draggable mini-player.</string>
     <string name="note_upstream_source">Note: Because the raw GitHub repository is not in this workspace, Part 1 modules are cleanly reconstructed from NewTube\'s public architecture.</string>
+
+    <!-- Part 4: Touch Mobile UI -->
+    <string name="nav_home">Home</string>
+    <string name="nav_subscriptions">Subs</string>
+    <string name="nav_history">History</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_you">You</string>
+
+    <string name="cd_search">Search videos</string>
+    <string name="cd_close_search">Close search</string>
+    <string name="cd_refresh">Refresh feed</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_rewind_10">Rewind 10 seconds</string>
+    <string name="cd_forward_10">Forward 10 seconds</string>
+    <string name="cd_minimize_player">Minimize player</string>
+    <string name="cd_close_player">Close player</string>
+    <string name="cd_enter_pip">Enter Picture-in-Picture</string>
+    <string name="cd_save_offline">Save for offline</string>
+    <string name="cd_delete_item">Delete item</string>
+    <string name="cd_cancel_download">Cancel download</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_clear_history">Clear history</string>
+    <string name="cd_video_thumbnail">Thumbnail for %1$s</string>
+
+    <string name="search_hint">Search YouTube videos</string>
+    <string name="search_empty_title">Search NewTube</string>
+    <string name="search_empty_desc">Find videos without Shorts cluttering your results.</string>
+    <string name="home_empty_title">No videos loaded yet</string>
+    <string name="home_empty_desc">Tap Refresh to fetch the InnerTube feed or use Search above.</string>
+    <string name="subs_signed_out_title">Sign in for Subscriptions</string>
+    <string name="subs_signed_out_desc">Connect your Google account in the You tab using a device code — no microG required.</string>
+    <string name="history_empty_title">No watch history yet</string>
+    <string name="history_empty_desc">Videos you open will appear here for quick replay.</string>
+    <string name="downloads_empty_title">No offline downloads</string>
+    <string name="downloads_empty_desc">Save videos up to 1080p or audio-only from the player to watch offline.</string>
+
+    <string name="action_retry">Retry</string>
+    <string name="action_open_you">Go to You Tab</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_pair_tv">Pair TV</string>
+    <string name="action_request_code">Request Device Code</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="action_save_video">Save Video</string>
+    <string name="action_save_audio">Audio Only</string>
+    <string name="action_check_updates">Check for Updates</string>
+    <string name="action_open_diagnostics">Open Module Diagnostics</string>
+
+    <string name="section_account">Google Account</string>
+    <string name="section_tv_pairing">Pair with SmartTube TV</string>
+    <string name="section_playback_settings">Playback &amp; Filters</string>
+    <string name="section_about">Updates &amp; Diagnostics</string>
+
+    <string name="label_oauth_client_id">OAuth Client ID</string>
+    <string name="label_tv_code">12-digit TV link code</string>
+    <string name="label_hide_shorts">Hide Shorts from feeds</string>
+    <string name="label_sponsorblock">SponsorBlock auto-skip</string>
+    <string name="label_dearrow">DeArrow clean titles</string>
+    <string name="label_ryd">Return YouTube Dislike</string>
+    <string name="label_default_quality">Max stream &amp; download quality</string>
+    <string name="label_downloads_path">Storage folder</string>
+    <string name="label_watch_stream_pending">Direct stream URL unavailable from unsigned InnerTube response</string>
+    <string name="label_sponsor_skipped">Skipped %1$s segment</string>
+    <string name="label_dearrow_applied">DeArrow title</string>
+    <string name="label_live">LIVE</string>
+    <string name="label_repeat">Repeat</string>
+    <string name="label_speed">Speed</string>
+    <string name="label_quality">Quality</string>
+    <string name="label_open_url_hint">Enter code %1$s at %2$s</string>
+    <string name="label_paired_tv">Paired: %1$s</string>
+    <string name="label_up_to_date">Version %1$s is up to date</string>
+    <string name="label_update_available">Update available: %1$s</string>
+    <string name="label_offline_queued">Saved to Downloads queue</string>
+    <string name="label_offline_unavailable">No direct stream URL available to download yet</string>
+    <string name="error_generic_network">Could not reach service: %1$s</string>
 </resources>
